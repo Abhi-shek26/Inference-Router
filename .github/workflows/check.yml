@@ -24,7 +24,7 @@ jobs:
         with:
           node-version: "22"
       - run: pip install -r requirements-dev.txt -r requirements-services.txt
-      - run: ruff check gateway tests bench && ruff format --check gateway tests bench
+      - run: ruff check gateway tests bench stack.py && ruff format --check gateway tests bench stack.py
       - run: npm install && npm run build
         working-directory: web
       - run: python -m pytest -q
@@ -36,3 +36,4 @@ jobs:
         env:
           ADMIN_KEY: ci_only_placeholder_for_validation
           DB_PASSWORD: ci_only
+      - run: python stack.py config

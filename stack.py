@@ -1,0 +1,154 @@
+"""Start a separate, simulation-only Docker environment and check it end to end."""
+
+import base64
+import json
+import os
+import secrets
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent
+COMPOSE = [
+    "docker",
+    "compose",
+    "-p",
+    "ir-local",
+    "-f",
+    "compose.yaml",
+    "-f",
+    "compose.monitor.yaml",
+]
+NAMES = ("ADMIN_KEY", "DB_PASSWORD", "METRICS_TOKEN", "GRAFANA_PASSWORD")
+
+
+def environment():
+    path = ROOT / "stack.local"
+    if not path.exists():
+        with path.open("x") as out:
+            json.dump(
+                {name: secrets.token_urlsafe(32) for name in NAMES}, out, indent=2
+            )
+    values = json.loads(path.read_text())
+    env = os.environ.copy()
+    env.update({name: values[name] for name in NAMES})
+    for prefix in ("PRIMARY_", "SECONDARY_", "QUBRID_"):
+        for suffix in (
+            "KEY",
+            "URL",
+            "MODEL",
+            "INPUT_RATE",
+            "OUTPUT_RATE",
+            "API_KEY",
+            "NO_PAID_BALANCE",
+        ):
+            env[prefix + suffix] = ""
+    env.update(ROUTER_MODE="simulation", API_PORT="8100", COMPOSE_DISABLE_ENV_FILE="1")
+    (ROOT / "metrics.local").write_text(values["METRICS_TOKEN"], encoding="ascii")
+    return env
+
+
+def fetch(path, authorization=None, data=None, port=8100):
+    req = urllib.request.Request(
+        f"http://127.0.0.1:{port}" + path, headers={"Content-Type": "application/json"}
+    )
+    if authorization:
+        req.add_header("Authorization", authorization)
+    if data is not None:
+        req.data = json.dumps(data).encode()
+    with urllib.request.urlopen(req, timeout=5) as res:
+        return json.load(res)
+
+
+def wait_for(check, description):
+    for _ in range(40):
+        try:
+            if check():
+                return
+        except (OSError, ValueError):
+            pass
+        time.sleep(2)
+    raise RuntimeError("Timed out waiting for " + description)
+
+
+def verify(env):
+    admin = "Bearer " + env["ADMIN_KEY"]
+    wait_for(lambda: fetch("/health")["status"] == "ok", "API")
+    if fetch("/admin/status", admin)["mode"] != "Simulation":
+        raise RuntimeError("Refusing live inference")
+    path = "/admin/projects"
+    project = fetch(
+        path,
+        admin,
+        {"name": "Stack check " + secrets.token_hex(3), "budget": 5000, "rpm": 1},
+    )
+    try:
+        key = "Bearer " + project["key"]
+        data = {
+            "model": "default-chat",
+            "messages": [{"role": "user", "content": "/fail"}],
+        }
+
+        def call():
+            return fetch("/v1/chat/completions", key, data)
+
+        call()
+        try:
+            call()
+        except urllib.error.HTTPError as error:
+            if error.code != 429:
+                raise
+        else:
+            raise RuntimeError("Second request bypassed the limiter")
+        history = fetch(path + "/" + project["id"] + "/requests", admin)
+        if (
+            len(history) != 1
+            or history[0]["outcome"] != "ok"
+            or "secondary" not in history[0]["route"]
+        ):
+            raise RuntimeError("Ledger or fallback check failed")
+    finally:
+        fetch(path + "/" + project["id"] + "/key?revoke=true", admin, {})
+    grafana = (
+        "Basic "
+        + base64.b64encode(("admin:" + env["GRAFANA_PASSWORD"]).encode()).decode()
+    )
+    wait_for(
+        lambda: fetch("/api/dashboards/uid/ir-ops", grafana, port=3300).get(
+            "dashboard"
+        ),
+        "Grafana dashboard",
+    )
+
+    def scraped():
+        query = (
+            "/api/datasources/proxy/uid/ir-prom/api/v1/query?query=ir_fallbacks_total"
+        )
+        results = fetch(query, grafana, port=3300)["data"]["result"]
+        return any(float(r["value"][1]) >= 1 for r in results)
+
+    wait_for(scraped, "Prometheus scrape via Grafana")
+    print("Verified fallback, PostgreSQL history, Redis limiting and Grafana metrics.")
+    print("Console http://127.0.0.1:8100 | Grafana http://127.0.0.1:3300 (admin)")
+    print("Private login values are in stack.local. Never share this file.")
+
+
+def main():
+    os.chdir(ROOT)
+    action = sys.argv[1] if len(sys.argv) > 1 else "up"
+    commands = {
+        "up": ["up", "--build", "-d"],
+        "down": ["down"],
+        "config": ["config", "--quiet"],
+    }
+    env = environment()
+    subprocess.run(COMPOSE + commands[action], env=env, check=True)
+    if action == "up":
+        verify(env)
+
+
+if __name__ == "__main__":
+    main()

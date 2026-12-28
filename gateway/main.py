@@ -1,4 +1,5 @@
 import asyncio
+import hmac
 import json
 import os
 import time
@@ -9,7 +10,7 @@ import httpx
 from fastapi import Depends, FastAPI, HTTPException
 from fastapi.responses import JSONResponse, StreamingResponse
 
-from .admin import admin, bearer, router
+from .admin import bearer, router
 from .console import router as console_router
 from .limits import Limiter
 from .providers import Chat, Failure, configured, packets
@@ -44,8 +45,13 @@ app.include_router(router)
 app.include_router(console_router)
 
 
-@app.get("/metrics", dependencies=[Depends(admin)])
-async def metrics():
+@app.get("/metrics")
+async def metrics(key=Depends(bearer)):
+    token = os.getenv("METRICS_TOKEN", "")
+    if not hmac.compare_digest(key.encode(), app.state.admin.encode()) and not (
+        len(token) >= 20 and hmac.compare_digest(key.encode(), token.encode())
+    ):
+        raise HTTPException(401, "Invalid metrics key")
     return app.state.metrics.render(app.state.circuits)
 
 

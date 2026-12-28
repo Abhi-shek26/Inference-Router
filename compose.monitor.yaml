@@ -1,0 +1,21 @@
+services:
+  api:
+    environment:
+      METRICS_TOKEN: ${METRICS_TOKEN:?Use python stack.py}
+  prometheus:
+    image: prom/prometheus:v3.5.0
+    volumes:
+      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./metrics.local:/run/secrets/metrics:ro
+    depends_on: [api]
+  grafana:
+    image: grafana/grafana:12.1.1
+    ports: ["127.0.0.1:3300:3000"]
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_PASSWORD:?Use python stack.py}
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+    volumes:
+      - ./monitoring/provisioning:/etc/grafana/provisioning:ro
+      - ./monitoring/dashboards:/var/lib/grafana/dashboards:ro
+    depends_on: [prometheus]

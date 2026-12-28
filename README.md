@@ -78,3 +78,14 @@ The benchmark starts a temporary loopback server, ignores live providers, create
 | Single connection + WAL | 89.2 | 103.04 | 156.87 | 188.07 | 20 |
 
 The optional integration test needs requirements-services.txt and disposable TEST_DATABASE_URL (postgresql+psycopg) and TEST_REDIS_URL instances. CI provisions them. Do not point tests at production. For a UI rebuild, run npm install and npm run build inside web/.
+
+## Local Docker lab
+
+Run `python stack.py` from the repository root with Docker Desktop running. It builds the dashboard and starts an isolated Compose project named ir-local. It disables live routing, uses a separate PostgreSQL volume and leaves the existing SQLite server on port 8000 alone. The first build downloads public packages and container images.
+
+- Open http://127.0.0.1:8100 with ADMIN_KEY from stack.local.
+- Open http://127.0.0.1:3300 as admin with GRAFANA_PASSWORD from stack.local. Choose Dashboards > InferenceRouter | Traffic and reliability.
+- Send synthetic traffic from a new project to populate the charts. Duration percentiles need several scrapes and recent traffic. Metrics update every five seconds.
+- The launcher creates a disposable project, forces fallback, checks the history and a 429 response, revokes the key and checks the Grafana dashboard and a real Prometheus query. The project record remains for inspection.
+- Run `python stack.py down` to stop this stack while retaining the PostgreSQL volume. Keep stack.local for subsequent starts. Never share stack.local or metrics.local. Both are ignored by Git and Docker build contexts. The scraper has only metrics access.
+- Use `python stack.py config` for offline Compose validation. That command also initializes local secrets. The optional direct PostgreSQL and Redis test in tests/test_services.py runs separately in CI.

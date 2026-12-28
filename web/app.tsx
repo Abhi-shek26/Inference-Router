@@ -11,6 +11,7 @@ function Console(){
   const [pid,setPid]=useState("")
   const [rows,setRows]=useState<Entry[]>([])
   const [key,setKey]=useState("")
+  const [revealed,reveal]=useState(false)
   const [error,setError]=useState("")
   const [busy,setBusy]=useState(false)
   const [adding,setAdding]=useState(false)
@@ -39,7 +40,7 @@ function Console(){
   async function rotate(revoke:boolean){
     if(!confirm("The existing key will stop working immediately. Continue?"))return
     const result=await api(base+"/"+pid+"/key?revoke="+revoke,{})
-    setKey(result.key||"");await refresh()
+    reveal(false);setKey(result.key||"");await refresh()
   }
   const times=rows.flatMap(r=>r.ms===null?[]:[r.ms]).sort((a,b)=>a-b)
   const stats=[
@@ -63,7 +64,7 @@ function Console(){
         const fields=new FormData(e.currentTarget)
         run(async()=>{
           const created=await api(base,{name:fields.get("name"),budget:Math.round(Number(fields.get("budget"))*1e6),rpm:Number(fields.get("rpm")),preferred:fields.get("preferred")})
-          await refresh(created.id);setKey(created.key);setAdding(false)
+          await refresh(created.id);reveal(false);setKey(created.key);setAdding(false)
         })
       }}>
         <label>Project<input name="name" placeholder="SolveAI" maxLength={64} required/></label>
@@ -78,7 +79,7 @@ function Console(){
         <section>{stats.map(([label,value])=><article key={label}><span>{label}</span><b>{value}</b></article>)}</section>
         <div className="panel">
           <div className="line"><h2>Project access</h2><code>{project.prefix?project.prefix+"…":"Revoked"}</code><button disabled={busy} onClick={()=>run(()=>rotate(false))}>Rotate key</button><button disabled={busy||!project.prefix} onClick={()=>run(()=>rotate(true))}>Revoke</button></div>
-          {key&&<p>Save this key now. It cannot be retrieved later. <code>{key}</code> <button onClick={()=>setKey("")}>Hide</button></p>}
+          {key&&<p>Save this key before leaving. <code>{revealed?key:"••••••••"}</code> <button onClick={()=>reveal(!revealed)}>{revealed?"Hide":"Reveal"}</button> <button onClick={()=>run(()=>navigator.clipboard.writeText(key))}>Copy key</button></p>}
           <form className="line" onSubmit={e=>{
             e.preventDefault()
             const fields=new FormData(e.currentTarget)
@@ -91,7 +92,7 @@ function Console(){
             })
           }}>
             {!key&&<input name="key" placeholder="Project API key" aria-label="Project API key" type="password" required/>}
-            <input name="message" aria-label="Test prompt" placeholder={mode==="Simulation"?"Try /fail to test fallback":"Enter a prompt (uses provider credits)"} required/>
+            <input name="message" aria-label="Test prompt" placeholder={mode==="Simulation"?"Try /fail to test fallback":mode==="Qubrid trial"?"Uses a Qubrid trial call":"Enter a prompt (uses provider credits)"} required/>
             <button className="primary" disabled={busy}>Send request</button>
           </form>{reply&&<p>{reply}</p>}
         </div>
