@@ -10,6 +10,7 @@ from fastapi import Depends, FastAPI, HTTPException
 from fastapi.responses import JSONResponse, StreamingResponse
 
 from .admin import admin, bearer, router
+from .console import router as console_router
 from .limits import Limiter
 from .providers import Chat, Failure, configured, packets
 from .reliability import Circuit, Metrics
@@ -39,6 +40,7 @@ async def lifespan(app):
 
 app = FastAPI(title="InferenceRouter", lifespan=lifespan)
 app.include_router(router)
+app.include_router(console_router)
 
 
 @app.get("/metrics", dependencies=[Depends(admin)])
@@ -119,7 +121,7 @@ async def chat(body: Chat, key=Depends(bearer)):
                 raise HTTPException(
                     400 if exc.status in (400, 422) else 502,
                     "Upstream rejected request",
-                )
+                ) from None
             continue
         except BaseException:
             circuit.complete(ticket, False)

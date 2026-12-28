@@ -10,7 +10,7 @@ from gateway.reliability import Circuit
 def test_only_one_probe():
     now = [100]
     c = Circuit(lambda: now[0])
-    for i in range(3):
+    for _ in range(3):
         c.complete(c.acquire(), False)
     assert c.acquire() is None
     now[0] += 16

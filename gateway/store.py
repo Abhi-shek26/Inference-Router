@@ -59,7 +59,15 @@ def period():
 class Store:
     def __init__(self):
         url = os.getenv("DATABASE_URL", "sqlite:///router.db")
-        self.engine = s.create_engine(url, pool_pre_ping=True)
+        # SQLite has one writer. Queue local transactions instead of competing for file locks.
+        local = url.startswith("sqlite")
+        options = (
+            {"pool_size": 1, "max_overflow": 0} if local else {"pool_pre_ping": True}
+        )
+        self.engine = s.create_engine(url, **options)
+        if local:
+            with self.engine.connect() as db:
+                db.exec_driver_sql("PRAGMA journal_mode=WAL")
         meta.create_all(self.engine)
 
     def create(self, name, budget, rpm, preferred):

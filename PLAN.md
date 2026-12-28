@@ -8,4 +8,3 @@ Goal: a developer can point an existing chat application at one endpoint, enforc
 4. Ship an operator interface, repeatable deployment, CI, benchmark and integration instructions. Verify with simulated failures before connecting a paid service.
 
 Scope: one service, ordered pair of compatible upstreams, operator-managed projects. No model training, arbitrary proxy URLs, distributed tracing or autonomous agents. Local mode requires neither cloud accounts nor API credits. Never silently retry after output begins.
-

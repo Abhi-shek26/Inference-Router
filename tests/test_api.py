@@ -79,3 +79,44 @@ def test_outage(client):
     history = client.get("/admin/projects/" + pid + "/requests", headers=ADMIN).json()
     assert history[0]["route"] == "primary:open > secondary"
     assert "/fail" not in str(history)
+
+
+def test_project_isolation_and_accounting(client):
+    first = make(client)
+    second = make(client)
+    client.headers["Authorization"] = "Bearer " + first["key"]
+    res = send(client, "hello")
+    usage = res.json()["usage"]
+    expected = usage["prompt_tokens"] + 3 * usage["completion_tokens"]
+    assert send(client, "/outage").status_code == 503
+    projects = {p["id"]: p for p in client.get("/admin/projects", headers=ADMIN).json()}
+    assert projects[first["id"]]["used"] == expected
+    assert projects[second["id"]]["used"] == 0
+    assert (
+        client.get(
+            "/admin/projects/" + second["id"] + "/requests", headers=ADMIN
+        ).json()
+        == []
+    )
+    assert (
+        client.post(
+            "/admin/projects/" + first["id"] + "/key?revoke=true", headers=ADMIN
+        ).json()["key"]
+        is None
+    )
+    assert send(client).status_code == 401
+
+
+def test_stream_charge_and_privacy(client):
+    pid = client.get("/admin/projects", headers=ADMIN).json()[0]["id"]
+    assert send(client, "private text", True).status_code == 200
+    log = client.get("/admin/projects/" + pid + "/requests", headers=ADMIN).json()[0]
+    assert log["outcome"] == "ok" and log["tokens"] > 0 and log["charge"] > 0
+    assert "private text" not in str(log)
+
+
+def test_console_contract(client):
+    assert client.get("/admin/status", headers=ADMIN).json() == {"mode": "Simulation"}
+    assert client.get("/").status_code == 200
+    assert client.get("/style.css").status_code == 200
+    assert client.get("/admin/status").status_code == 401
