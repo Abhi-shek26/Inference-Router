@@ -9,7 +9,8 @@ from gateway.main import app
 
 
 @pytest.mark.skipif(
-    not os.getenv("TEST_DATABASE_URL"), reason="Requires dedicated services"
+    not (os.getenv("TEST_DATABASE_URL") and os.getenv("TEST_REDIS_URL")),
+    reason="Requires dedicated PostgreSQL and Redis",
 )
 def test_shared_services(monkeypatch):
     monkeypatch.setenv("DATABASE_URL", os.environ["TEST_DATABASE_URL"])
@@ -30,7 +31,21 @@ def test_shared_services(monkeypatch):
         c.headers["Authorization"] = "Bearer " + data["key"]
         body = {
             "model": "default-chat",
-            "messages": [{"role": "user", "content": "sample"}],
+            "messages": [{"role": "user", "content": "/fail"}],
         }
         assert c.post("/v1/chat/completions", json=body).status_code == 200
+    # A new gateway has no in-memory buckets or cached project state.
+    with TestClient(app) as c:
+        history = (
+            c.get(
+                f"/admin/projects/{data['id']}/requests",
+                headers={"Authorization": "Bearer integration-test-only-operator"},
+            )
+            .raise_for_status()
+            .json()
+        )
+        assert len(history) == 1
+        assert history[0]["outcome"] == "ok"
+        assert "secondary" in history[0]["route"]
+        c.headers["Authorization"] = "Bearer " + data["key"]
         assert c.post("/v1/chat/completions", json=body).status_code == 429

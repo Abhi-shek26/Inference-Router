@@ -74,11 +74,24 @@ def wait_for(check, description):
     raise RuntimeError("Timed out waiting for " + description)
 
 
+def fallback_count(env):
+    req = urllib.request.Request(
+        "http://127.0.0.1:8100/metrics",
+        headers={"Authorization": "Bearer " + env["METRICS_TOKEN"]},
+    )
+    with urllib.request.urlopen(req, timeout=5) as res:
+        for line in res:
+            if line.startswith(b"ir_fallbacks_total "):
+                return int(line.split()[1])
+    raise RuntimeError("Gateway did not expose the fallback counter")
+
+
 def verify(env):
     admin = "Bearer " + env["ADMIN_KEY"]
     wait_for(lambda: fetch("/health")["status"] == "ok", "API")
     if fetch("/admin/status", admin)["mode"] != "Simulation":
         raise RuntimeError("Refusing live inference")
+    before = fallback_count(env)
     path = "/admin/projects"
     project = fetch(
         path,
@@ -96,6 +109,9 @@ def verify(env):
             return fetch("/v1/chat/completions", key, data)
 
         call()
+        expected = fallback_count(env)
+        if expected <= before:
+            raise RuntimeError("Fallback counter did not increase")
         try:
             call()
         except urllib.error.HTTPError as error:
@@ -128,7 +144,7 @@ def verify(env):
             "/api/datasources/proxy/uid/ir-prom/api/v1/query?query=ir_fallbacks_total"
         )
         results = fetch(query, grafana, port=3300)["data"]["result"]
-        return any(float(r["value"][1]) >= 1 for r in results)
+        return any(float(r["value"][1]) >= expected for r in results)
 
     wait_for(scraped, "Prometheus scrape via Grafana")
     print("Verified fallback, PostgreSQL history, Redis limiting and Grafana metrics.")

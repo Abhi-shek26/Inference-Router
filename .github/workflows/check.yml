@@ -37,3 +37,9 @@ jobs:
           ADMIN_KEY: ci_only_placeholder_for_validation
           DB_PASSWORD: ci_only
       - run: python stack.py config
+      - name: Verify the simulation stack through Grafana
+        timeout-minutes: 12
+        run: python stack.py up
+      - name: Stop the simulation stack
+        if: always()
+        run: python stack.py down
