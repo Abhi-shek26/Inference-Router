@@ -24,9 +24,10 @@ jobs:
         with:
           node-version: "22"
       - run: pip install -r requirements-dev.txt -r requirements-services.txt
-      - run: ruff check gateway tests bench stack.py && ruff format --check gateway tests bench stack.py
+      - run: ruff check gateway tests bench stack.py trial.py ops.py && ruff format --check gateway tests bench stack.py trial.py ops.py
       - run: npm install && npm run build
         working-directory: web
+      - run: node --test web/stream.test.mjs
       - run: python -m pytest -q
         env:
           TEST_DATABASE_URL: postgresql+psycopg://postgres:ci_only@localhost/postgres
@@ -37,9 +38,22 @@ jobs:
           ADMIN_KEY: ci_only_placeholder_for_validation
           DB_PASSWORD: ci_only
       - run: python stack.py config
+      - run: python ops.py config
+      - run: docker compose -f compose.yaml -f compose.production.yaml config --quiet
+        env:
+          ADMIN_KEY: ci_only_placeholder_for_validation
+          DB_PASSWORD: ci_only
+          METRICS_TOKEN: ci_only_metrics_for_validation
+      - name: Check alert syntax
+        run: docker run --rm -v "$PWD/monitoring:/rules:ro" --entrypoint /bin/promtool prom/prometheus:v3.5.0 check rules /rules/alerts.yml
       - name: Verify the simulation stack through Grafana
         timeout-minutes: 12
         run: python stack.py up
+      - name: Verify a backup against a temporary database
+        run: python ops.py backup --verify
+      - name: Run isolated PostgreSQL and Redis benchmark
+        timeout-minutes: 10
+        run: python ops.py bench --requests 1000 --concurrency 10
       - name: Stop the simulation stack
         if: always()
         run: python stack.py down

@@ -1,0 +1,33 @@
+# This project never publishes ports or mounts the operator's ledger.
+services:
+  benchdb:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: ir_bench
+      POSTGRES_USER: bench
+      POSTGRES_PASSWORD: ${IR_LAB_PASSWORD:?Use python ops.py}
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U bench -d ir_bench"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+  benchcache:
+    image: redis:7-alpine
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+  runner:
+    build: .
+    environment:
+      IR_LAB_PASSWORD: ${IR_LAB_PASSWORD:?Use python ops.py}
+      PYTHONDONTWRITEBYTECODE: "1"
+    volumes: ["./bench:/app/bench:ro"]
+    depends_on:
+      benchdb: {condition: service_healthy}
+      benchcache: {condition: service_healthy}
+    command: ["python", "-m", "bench.run", "--services"]
+networks:
+  default:
+    internal: true

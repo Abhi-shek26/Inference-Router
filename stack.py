@@ -1,4 +1,4 @@
-"""Start a separate, simulation-only Docker environment and check it end to end."""
+"""Start a local Docker environment with simulated checks and check it end to end."""
 
 import base64
 import json
@@ -46,7 +46,12 @@ def environment():
             "NO_PAID_BALANCE",
         ):
             env[prefix + suffix] = ""
-    env.update(ROUTER_MODE="simulation", API_PORT="8100", COMPOSE_DISABLE_ENV_FILE="1")
+    env.update(
+        CONSOLE_TRIAL_LIMIT="0",
+        ROUTER_MODE="simulation",
+        API_PORT="8100",
+        COMPOSE_DISABLE_ENV_FILE="1",
+    )
     (ROOT / "metrics.local").write_text(values["METRICS_TOKEN"], encoding="ascii")
     return env
 
@@ -89,6 +94,7 @@ def fallback_count(env):
 def verify(env):
     admin = "Bearer " + env["ADMIN_KEY"]
     wait_for(lambda: fetch("/health")["status"] == "ok", "API")
+    wait_for(lambda: fetch("/ready")["status"] == "ready", "database and rate limiter")
     if fetch("/admin/status", admin)["mode"] != "Simulation":
         raise RuntimeError("Refusing live inference")
     before = fallback_count(env)
@@ -126,6 +132,16 @@ def verify(env):
             or "secondary" not in history[0]["route"]
         ):
             raise RuntimeError("Ledger or fallback check failed")
+        report = fetch(path + "/" + project["id"] + "/analytics?window=1h", admin)
+        total = report["total"]
+        if (
+            total["requests"] != 1
+            or total["fallbacks"] != 1
+            or total["tokens"] != history[0]["tokens"]
+            or report["targets"].get("secondary", {}).get("ok") != 1
+        ):
+            raise RuntimeError("Project analytics do not match the request ledger")
+        print("Verified project analytics against the simulated fallback request.")
     finally:
         fetch(path + "/" + project["id"] + "/key?revoke=true", admin, {})
     grafana = (
@@ -147,6 +163,20 @@ def verify(env):
         return any(float(r["value"][1]) >= expected for r in results)
 
     wait_for(scraped, "Prometheus scrape via Grafana")
+
+    def rules_loaded():
+        data = fetch(
+            "/api/datasources/proxy/uid/ir-prom/api/v1/rules", grafana, port=3300
+        )["data"]
+        names = {rule["name"] for group in data["groups"] for rule in group["rules"]}
+        return {
+            "RouterUnreachable",
+            "RouterDependencyDown",
+            "RouterHighFailureRate",
+        } <= names
+
+    wait_for(rules_loaded, "Prometheus alert rules")
+    print("Verified readiness and three Prometheus alert rules.")
     print("Verified fallback, PostgreSQL history, Redis limiting and Grafana metrics.")
     print("Console http://127.0.0.1:8100 | Grafana http://127.0.0.1:3300 (admin)")
     print("Private login values are in stack.local. Never share this file.")
@@ -155,15 +185,51 @@ def verify(env):
 def main():
     os.chdir(ROOT)
     action = sys.argv[1] if len(sys.argv) > 1 else "up"
+    if action == "trial":
+        from trial import trial_key
+
+        limit = int(sys.argv[2]) if len(sys.argv) == 3 else 1
+        if not 1 <= limit <= 100:
+            raise SystemExit("Provide a cumulative limit from 1 to 100.")
+        print(f"Enable up to {limit} cumulative console attempts across all projects.")
+        if (
+            not sys.stdin.isatty()
+            or input(
+                "Unfunded Qubrid account, no automatic payments and free calls left for the selected Qubrid models? Type TRIAL: "
+            )
+            != "TRIAL"
+        ):
+            raise SystemExit("Cancelled before loading the key.")
+        key = trial_key()
+        if not key or not key.isascii() or not key.isprintable() or " " in key:
+            raise SystemExit("Invalid key format.")
+    elif action not in ("up", "down", "config"):
+        raise SystemExit("Use up, down, config or trial [cumulative limit].")
     commands = {
+        "trial": ["up", "--build", "-d"],
         "up": ["up", "--build", "-d"],
         "down": ["down"],
         "config": ["config", "--quiet"],
     }
     env = environment()
+    if action == "trial":
+        env.update(
+            CONSOLE_TRIAL_LIMIT=str(limit),
+            QUBRID_API_KEY=key,
+            QUBRID_NO_PAID_BALANCE="confirmed",
+        )
     subprocess.run(COMPOSE + commands[action], env=env, check=True)
-    if action == "up":
+    if action in ("up", "trial"):
         verify(env)
+        info = fetch("/admin/status", "Bearer " + env["ADMIN_KEY"])
+        if action == "trial":
+            if info.get("trial", {}).get("limit") != limit:
+                raise RuntimeError("Console trial configuration did not take effect.")
+            print(
+                f"Qubrid console enabled. Used {info['trial']['used']} of {limit} attempts. Reload the dashboard."
+            )
+        elif "trial" in info:
+            raise RuntimeError("Console trial is still enabled.")
 
 
 if __name__ == "__main__":

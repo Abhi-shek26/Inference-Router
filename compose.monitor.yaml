@@ -5,6 +5,7 @@ services:
   prometheus:
     image: prom/prometheus:v3.5.0
     volumes:
+      - ./monitoring/alerts.yml:/etc/prometheus/alerts.yml:ro
       - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - ./metrics.local:/run/secrets/metrics:ro
     depends_on: [api]

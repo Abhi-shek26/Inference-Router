@@ -1,0 +1,17 @@
+# Loopback-only deployment behind an independently managed HTTPS proxy.
+services:
+  api:
+    restart: unless-stopped
+    init: true
+    stop_grace_period: 105s
+    environment:
+      IR_SCHEMA_MODE: check
+      IR_JSON_LOGS: "1"
+      CONSOLE_TRIAL_LIMIT: "0"
+      QUBRID_API_KEY: ""
+      QUBRID_NO_PAID_BALANCE: ""
+      METRICS_TOKEN: ${METRICS_TOKEN:?Provide a dedicated metrics token}
+  db:
+    restart: unless-stopped
+  cache:
+    restart: unless-stopped

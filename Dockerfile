@@ -14,4 +14,4 @@ COPY web/index.html web/style.css web/
 COPY --from=ui /ui/dist web/dist
 USER router
 EXPOSE 8000
-CMD ["python","-m","uvicorn","gateway.main:app","--host","0.0.0.0","--port","8000"]
+CMD ["python","-m","uvicorn","gateway.main:app","--no-access-log","--host","0.0.0.0","--port","8000"]
