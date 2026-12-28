@@ -1,5 +1,7 @@
 from concurrent.futures import ThreadPoolExecutor
+
 from fastapi import HTTPException
+
 from gateway.store import Store
 
 

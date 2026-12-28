@@ -1,7 +1,7 @@
 import pytest
 from fastapi.testclient import TestClient
-from gateway.main import app
 
+from gateway.main import app
 
 ADMIN = {"Authorization": "Bearer test-admin-123456789012345"}
 
@@ -67,3 +67,15 @@ def test_keys(client):
     client.headers["Authorization"] = "Bearer " + make(client, budget=1)["key"]
     assert send(client).status_code == 402
     assert send(client).status_code == 402
+
+
+def test_outage(client):
+    for _ in range(3):
+        assert send(client, "/fail").status_code == 200
+    assert send(client).headers["x-provider"] == "secondary"
+    assert client.get("/metrics").status_code == 401
+    assert "ir_fallbacks_total 4" in client.get("/metrics", headers=ADMIN).text
+    pid = client.get("/admin/projects", headers=ADMIN).json()[0]["id"]
+    history = client.get("/admin/projects/" + pid + "/requests", headers=ADMIN).json()
+    assert history[0]["route"] == "primary:open > secondary"
+    assert "/fail" not in str(history)

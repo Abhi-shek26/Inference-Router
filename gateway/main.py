@@ -1,15 +1,18 @@
+import asyncio
 import json
 import os
 import time
-import asyncio
 from contextlib import asynccontextmanager
-import httpx
+
 import anyio
-from fastapi import FastAPI, HTTPException, Depends
-from fastapi.responses import StreamingResponse, JSONResponse
-from .providers import configured, Chat, Failure, packets
-from .admin import router, bearer
+import httpx
+from fastapi import Depends, FastAPI, HTTPException
+from fastapi.responses import JSONResponse, StreamingResponse
+
+from .admin import admin, bearer, router
 from .limits import Limiter
+from .providers import Chat, Failure, configured, packets
+from .reliability import Circuit, Metrics
 from .store import Store
 
 
@@ -20,6 +23,8 @@ async def lifespan(app):
     if len(state.admin) < 20:
         raise RuntimeError("Set ADMIN_KEY to a random secret of at least 20 characters")
     state.providers = configured()
+    state.metrics = Metrics()
+    state.circuits = {p.name: Circuit() for p in state.providers}
     state.db = Store()
     state.limiter = Limiter()
     async with httpx.AsyncClient(timeout=httpx.Timeout(30, connect=4)) as client:
@@ -34,6 +39,19 @@ async def lifespan(app):
 
 app = FastAPI(title="InferenceRouter", lifespan=lifespan)
 app.include_router(router)
+
+
+@app.get("/metrics", dependencies=[Depends(admin)])
+async def metrics():
+    return app.state.metrics.render(app.state.circuits)
+
+
+async def next_item(it, deadline):
+    try:
+        async with asyncio.timeout_at(deadline):
+            return await anext(it)
+    except TimeoutError:
+        raise Failure(504) from None
 
 
 @app.get("/health")
@@ -65,8 +83,10 @@ async def chat(body: Chat, key=Depends(bearer)):
     start = time.monotonic()
     rid = await asyncio.to_thread(db.reserve, p, estimate(body, providers))
     route = []
+    deadline = asyncio.get_running_loop().time() + 90
 
     async def finish(outcome, charge=None, tokens=None):
+        state.metrics.record(outcome, time.monotonic() - start, len(route) > 1)
         with anyio.CancelScope(shield=True):
             await asyncio.to_thread(
                 db.finish,
@@ -79,11 +99,19 @@ async def chat(body: Chat, key=Depends(bearer)):
             )
 
     for provider in providers:
+        circuit = state.circuits[provider.name]
+        ticket = circuit.acquire()
+        if ticket is None:
+            route.append(provider.name + ":open")
+            continue
         route.append(provider.name)
         it = packets(state.client, provider, body)
         try:
-            first = await anext(it)
+            first = await next_item(
+                it, min(deadline, asyncio.get_running_loop().time() + 30)
+            )
         except Failure as exc:
+            circuit.complete(ticket, not exc.retryable, exc.retry_after)
             await it.aclose()
             route[-1] += f":{exc.status}"
             if not exc.retryable:
@@ -94,20 +122,26 @@ async def chat(body: Chat, key=Depends(bearer)):
                 )
             continue
         except BaseException:
+            circuit.complete(ticket, False)
             await finish("aborted")
             raise
         headers = {"X-Provider": provider.name, "X-Request-ID": rid}
         if not body.stream:
+            circuit.complete(ticket, True)
             await it.aclose()
             await finish("ok", *cost(first, provider))
             return JSONResponse(first, headers=headers)
 
-        async def events():
+        async def events(first, provider, it, circuit, ticket):
             bill = cost(first, provider)
             outcome = "aborted"
             try:
                 yield "data: " + json.dumps(first) + "\n\n"
-                async for item in it:
+                while True:
+                    try:
+                        item = await next_item(it, deadline)
+                    except StopAsyncIteration:
+                        break
                     if item.get("usage"):
                         bill = cost(item, provider)
                     yield "data: " + json.dumps(item) + "\n\n"
@@ -119,10 +153,13 @@ async def chat(body: Chat, key=Depends(bearer)):
             finally:
                 with anyio.CancelScope(shield=True):
                     await it.aclose()
+                    circuit.complete(ticket, outcome == "ok")
                     await finish(outcome, *bill)
 
         return StreamingResponse(
-            events(), media_type="text/event-stream", headers=headers
+            events(first, provider, it, circuit, ticket),
+            media_type="text/event-stream",
+            headers=headers,
         )
     await finish("unavailable", 0)
     raise HTTPException(503, "No provider available")

@@ -2,9 +2,10 @@ import asyncio
 import json
 import os
 from dataclasses import dataclass
+from typing import Literal
+
 import httpx
 from pydantic import BaseModel, ConfigDict, Field
-from typing import Literal
 
 
 class Message(BaseModel):
@@ -58,6 +59,8 @@ def configured():
 
 
 class Failure(Exception):
+    retry_after = 0
+
     def __init__(self, status, retryable=True):
         self.status = status
         self.retryable = retryable
@@ -132,7 +135,11 @@ async def packets(client, provider, body):
         ) as resp:
             if resp.status_code != 200:
                 code = resp.status_code
-                raise Failure(code, code in (408, 429) or code >= 500)
+                exc = Failure(code, code in (408, 429) or code >= 500)
+                after = resp.headers.get("retry-after", "")
+                if after.isascii() and after.isdigit() and len(after) < 10:
+                    exc.retry_after = int(after)
+                raise exc
             if not body.stream:
                 value = json.loads(await resp.aread())
                 if not isinstance(value["choices"][0]["message"]["content"], str):

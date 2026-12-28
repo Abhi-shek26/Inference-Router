@@ -1,7 +1,8 @@
 import hmac
-from fastapi import APIRouter, Request, Depends, Header, HTTPException
-from pydantic import BaseModel, Field
 from typing import Literal
+
+from fastapi import APIRouter, Depends, Header, HTTPException, Request
+from pydantic import BaseModel, Field
 
 
 def bearer(authorization: str = Header("")):
