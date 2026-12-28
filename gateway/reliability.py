@@ -39,6 +39,10 @@ class Metrics:
         self.counts = Counter()
         self.seconds = 0.0
         self.fallbacks = 0
+        self.live_requests = 0
+        self.live_tokens = 0
+        self.model_tokens = Counter()
+        self.model_attempts = Counter()
         self.buckets = {
             x: 0 for x in (0.01, 0.05, 0.1, 0.25, 0.5, 1, 2, 5, 10, 30, 60, 120)
         }
@@ -55,7 +59,16 @@ class Metrics:
         lines.extend(
             f'ir_requests_total{{outcome="{k}"}} {v}' for k, v in self.counts.items()
         )
+        for model in ("gpt-oss", "nemotron"):
+            lines.append(
+                f'ir_qubrid_model_attempts_total{{model="{model}"}} {self.model_attempts[model]}'
+            )
+            lines.append(
+                f'ir_qubrid_model_tokens_total{{model="{model}"}} {self.model_tokens[model]}'
+            )
         lines.append(f"ir_fallbacks_total {self.fallbacks}")
+        lines.append(f"ir_qubrid_requests_total {self.live_requests}")
+        lines.append(f"ir_qubrid_tokens_total {self.live_tokens}")
         lines.extend(
             f'ir_circuit_open{{provider="{name}"}} {int(bool(c.until))}'
             for name, c in circuits.items()

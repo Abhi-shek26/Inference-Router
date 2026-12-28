@@ -9,6 +9,18 @@ import sqlalchemy as s
 from fastapi import HTTPException
 
 meta = s.MetaData()
+operator_sessions = s.Table(
+    "operator_sessions",
+    meta,
+    s.Column("digest", s.String, primary_key=True),
+    s.Column("expires", s.BigInteger, nullable=False, index=True),
+)
+trial_usage = s.Table(
+    "console_trial_usage",
+    meta,
+    s.Column("id", s.Integer, primary_key=True),
+    s.Column("attempts", s.Integer, nullable=False),
+)
 projects = s.Table(
     "projects",
     meta,
@@ -48,6 +60,39 @@ logs = s.Table(
 s.Index("requests_project_time", logs.c.project, logs.c.started)
 
 
+# Reuse statement structures on the request path. Only bound values vary by call.
+_AUTH = s.select(projects).join(keys).where(keys.c.digest == s.bindparam("key_digest"))
+_RESERVE = s.text("""
+    INSERT INTO monthly_usage(project, month, used)
+    VALUES (:pid, :period, :amount)
+    ON CONFLICT(project, month) DO UPDATE
+    SET used = monthly_usage.used + excluded.used
+    WHERE monthly_usage.used + excluded.used <= :budget
+""")
+_NEW_LOG = logs.insert()
+_HOLD = s.select(logs.c.project, logs.c.month, logs.c.charge).where(
+    logs.c.id == s.bindparam("rid")
+)
+_FINALIZE = (
+    logs.update()
+    .where(logs.c.id == s.bindparam("rid"), logs.c.outcome == "pending")
+    .values(
+        outcome=s.bindparam("result"),
+        route=s.bindparam("path"),
+        ms=s.bindparam("duration"),
+        charge=s.bindparam("final"),
+        tokens=s.bindparam("usage_count"),
+    )
+)
+_ADJUST = (
+    ledger.update()
+    .where(
+        ledger.c.project == s.bindparam("pid"), ledger.c.month == s.bindparam("period")
+    )
+    .values(used=ledger.c.used + s.bindparam("delta"))
+)
+
+
 def digest(key):
     return hashlib.sha256(key.encode()).hexdigest()
 
@@ -68,7 +113,48 @@ class Store:
         if local:
             with self.engine.connect() as db:
                 db.exec_driver_sql("PRAGMA journal_mode=WAL")
-        meta.create_all(self.engine)
+        from .migrations import migrate
+
+        try:
+            migrate(self.engine, check_only=os.getenv("IR_SCHEMA_MODE") == "check")
+        except Exception:
+            self.engine.dispose()
+            raise
+
+    def ping(self):
+        with self.engine.connect() as db:
+            return db.scalar(s.select(s.literal(1))) == 1
+
+    def new_session(self, old, token_hash, expires):
+        with self.engine.begin() as db:
+            db.execute(
+                operator_sessions.delete().where(
+                    s.or_(
+                        operator_sessions.c.digest == old,
+                        operator_sessions.c.expires <= int(time.time()),
+                    )
+                )
+            )
+            db.execute(
+                operator_sessions.insert().values(digest=token_hash, expires=expires)
+            )
+
+    def session_expiry(self, token_hash):
+        with self.engine.connect() as db:
+            return db.scalar(
+                s.select(operator_sessions.c.expires).where(
+                    operator_sessions.c.digest == token_hash,
+                    operator_sessions.c.expires > int(time.time()),
+                )
+            )
+
+    def revoke_session(self, token_hash):
+        with self.engine.begin() as db:
+            db.execute(
+                operator_sessions.delete().where(
+                    operator_sessions.c.digest == token_hash
+                )
+            )
 
     def create(self, name, budget, rpm, preferred):
         pid = uuid.uuid4().hex
@@ -98,71 +184,94 @@ class Store:
 
     def authenticate(self, token):
         with self.engine.connect() as db:
-            p = (
-                db.execute(
-                    s.select(projects).join(keys).where(keys.c.digest == digest(token))
-                )
-                .mappings()
-                .first()
-            )
+            p = db.execute(_AUTH, {"key_digest": digest(token)}).mappings().first()
             if not p:
                 raise HTTPException(401, "Invalid project key")
             return p
 
-    def reserve(self, p, amount):
-        rid = uuid.uuid4().hex
+    def trial_count(self):
+        with self.engine.connect() as db:
+            return (
+                db.scalar(s.select(trial_usage.c.attempts).where(trial_usage.c.id == 1))
+                or 0
+            )
+
+    def claim_trial(self, limit):
+        with self.engine.begin() as db:
+            return self._claim(db, limit)
+
+    @staticmethod
+    def _claim(db, limit):
+        db.execute(
+            s.text(
+                "INSERT INTO console_trial_usage(id,attempts) VALUES (1,0) ON CONFLICT(id) DO NOTHING"
+            )
+        )
+        changed = db.execute(
+            trial_usage.update()
+            .where(trial_usage.c.id == 1, trial_usage.c.attempts < limit)
+            .values(attempts=trial_usage.c.attempts + 1)
+        )
+        return bool(changed.rowcount)
+
+    def reserve(self, p, amount, trial_limit=0, *, request_id=None):
+        rid = request_id or uuid.uuid4().hex
         month = period()
         with self.engine.begin() as db:
-            db.execute(
-                s.text(
-                    "INSERT INTO monthly_usage(project,month,used) VALUES (:p,:m,0) ON CONFLICT(project,month) DO NOTHING"
-                ),
-                {"p": p.id, "m": month},
-            )
+            if trial_limit and not self._claim(db, trial_limit):
+                raise HTTPException(429, "Console trial limit reached")
+            # The conflict predicate covers existing months. Check the insert path too.
+            if amount > p.budget:
+                raise HTTPException(402, "Monthly budget exceeded")
             changed = db.execute(
-                ledger.update()
-                .where(
-                    ledger.c.project == p.id,
-                    ledger.c.month == month,
-                    ledger.c.used + amount <= p.budget,
-                )
-                .values(used=ledger.c.used + amount)
+                _RESERVE, dict(pid=p.id, period=month, amount=amount, budget=p.budget)
             )
             if not changed.rowcount:
                 raise HTTPException(402, "Monthly budget exceeded")
             db.execute(
-                logs.insert().values(
+                _NEW_LOG,
+                dict(
                     id=rid,
                     project=p.id,
                     month=month,
                     started=time.time(),
                     outcome="pending",
                     charge=amount,
-                )
+                ),
             )
         return rid
 
     def finish(self, rid, outcome, route, ms, charge=None, tokens=None):
         with self.engine.begin() as db:
-            row = db.execute(s.select(logs).where(logs.c.id == rid)).mappings().one()
+            row = db.execute(_HOLD, {"rid": rid}).one()
             final = row.charge if charge is None else charge
             changed = db.execute(
-                logs.update()
-                .where(logs.c.id == rid, logs.c.outcome == "pending")
-                .values(
-                    outcome=outcome,
-                    route=route,
-                    ms=round(ms, 2),
-                    charge=final,
-                    tokens=tokens,
-                )
+                _FINALIZE,
+                dict(
+                    rid=rid,
+                    result=outcome,
+                    path=route,
+                    duration=round(ms, 2),
+                    final=final,
+                    usage_count=tokens,
+                ),
             )
             if changed.rowcount:
                 db.execute(
-                    ledger.update()
-                    .where(ledger.c.project == row.project, ledger.c.month == row.month)
-                    .values(used=ledger.c.used + final - row.charge)
+                    _ADJUST,
+                    dict(pid=row.project, period=row.month, delta=final - row.charge),
                 )
+
+    def set_preference(self, pid, preferred):
+        with self.engine.begin() as db:
+            result = db.execute(
+                projects.update()
+                .where(projects.c.id == pid)
+                .values(preferred=preferred)
+            )
+            if not result.rowcount:
+                raise HTTPException(404, "Unknown project")
+        return {"preferred": preferred}
 
     def overview(self):
         with self.engine.connect() as db:

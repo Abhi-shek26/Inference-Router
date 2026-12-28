@@ -120,3 +120,36 @@ def test_console_contract(client):
     assert client.get("/").status_code == 200
     assert client.get("/style.css").status_code == 200
     assert client.get("/admin/status").status_code == 401
+
+
+def test_adaptive_console(client):
+    project = client.get("/admin/projects", headers=ADMIN).json()[0]
+    path = "/admin/projects/" + project["id"] + "/routing"
+    assert client.post(path, json={"preferred": "adaptive"}).status_code == 401
+    assert (
+        client.post(path, headers=ADMIN, json={"preferred": "unknown"}).status_code
+        == 422
+    )
+    assert client.post(path, headers=ADMIN, json={"preferred": "adaptive"}).is_success
+    assert client.get("/admin/routing").status_code == 401
+    first = send(client, "/fail", True)
+    assert first.headers["x-provider"] == "secondary"
+    rank = client.get("/admin/routing", headers=ADMIN).json()
+    assert rank[0]["name"] == "secondary" and rank[1]["failures"] == 1
+    assert send(client, "hello", True).headers["x-provider"] == "secondary"
+    assert send(client).headers["x-provider"] == "primary"
+    assert client.post(path, headers=ADMIN, json={"preferred": "primary"}).is_success
+    assert send(client, "hello", True).headers["x-provider"] == "primary"
+
+
+def test_adaptive_partial_stream(client):
+    new = client.post(
+        "/admin/projects",
+        headers=ADMIN,
+        json={"name": "adaptive", "budget": 100000, "preferred": "adaptive"},
+    ).json()
+    client.headers["Authorization"] = "Bearer " + new["key"]
+    response = send(client, "/interrupt", True)
+    assert "interrupted" in response.text
+    assert app.state.db.history(new["id"])[0]["route"] == "primary"
+    assert send(client, "next", True).headers["x-provider"] == "secondary"

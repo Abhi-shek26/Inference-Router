@@ -1,7 +1,7 @@
 import asyncio
 import json
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Literal
 
 import httpx
@@ -33,8 +33,20 @@ class Provider:
     output_rate: int = 3
 
 
-def configured():
-    mode = os.getenv("ROUTER_MODE", "simulation")
+def console_models():
+    base = configured("qubrid")[0]
+    return [
+        replace(base, name="gpt-oss"),
+        replace(
+            base,
+            name="nemotron",
+            model="nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16",
+        ),
+    ]
+
+
+def configured(mode=None):
+    mode = mode or os.getenv("ROUTER_MODE", "simulation")
     if mode == "simulation":
         return [
             Provider(n, "mock://" + n, "simulator") for n in ("primary", "secondary")
@@ -149,6 +161,9 @@ async def packets(client, provider, body):
         return
     data = body.model_dump()
     data["model"] = provider.model
+    if provider.name == "nemotron":
+        # Qubrid counts reasoning and visible text against the same output cap.
+        data["reasoning_effort"] = "none"
     if body.stream:
         data["stream_options"] = {"include_usage": True}
     headers = {"Authorization": "Bearer " + provider.key} if provider.key else {}

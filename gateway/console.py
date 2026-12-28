@@ -3,7 +3,7 @@ from pathlib import Path
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import FileResponse, PlainTextResponse
 
-from .admin import admin
+from .sessions import admin
 
 web = Path(__file__).resolve().parent.parent / "web"
 router = APIRouter()
@@ -11,6 +11,16 @@ router = APIRouter()
 
 @router.get("/admin/status", dependencies=[Depends(admin)])
 def status(request: Request):
+    state = request.app.state
+    if state.trial:
+        return {
+            "mode": "Simulation",
+            "trial": {
+                "limit": state.trial_limit,
+                "used": state.db.trial_count(),
+                "paused": state.quota_blocked,
+            },
+        }
     simulated = all(p.url.startswith("mock://") for p in request.app.state.providers)
     if request.app.state.providers[0].name == "qubrid":
         return {"mode": "Qubrid trial"}

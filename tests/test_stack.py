@@ -28,6 +28,18 @@ def test_verifier_waits_for_new_scrape(monkeypatch, tmp_path):
             if url.port == 3300:
                 if url.path == "/api/dashboards/uid/ir-ops":
                     return io.BytesIO(b'{"dashboard":{"uid":"ir-ops"}}')
+                if url.path.endswith("/api/v1/rules"):
+                    rules = [
+                        {"name": n}
+                        for n in (
+                            "RouterUnreachable",
+                            "RouterDependencyDown",
+                            "RouterHighFailureRate",
+                        )
+                    ]
+                    return io.BytesIO(
+                        json.dumps({"data": {"groups": [{"rules": rules}]}}).encode()
+                    )
                 assert url.query == "query=ir_fallbacks_total"
                 value = next(samples)
                 observed.append(value)
@@ -53,7 +65,7 @@ def test_verifier_waits_for_new_scrape(monkeypatch, tmp_path):
 
 
 def test_verifier_stops_before_live_traffic(monkeypatch):
-    replies = iter([{"status": "ok"}, {"mode": "Live providers"}])
+    replies = iter([{"status": "ok"}, {"status": "ready"}, {"mode": "Live providers"}])
     monkeypatch.setattr(stack, "fetch", lambda *args: next(replies))
     with pytest.raises(RuntimeError, match="Refusing live inference"):
         stack.verify({"ADMIN_KEY": "test-only"})
