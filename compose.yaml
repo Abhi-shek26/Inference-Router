@@ -6,6 +6,9 @@ services:
       ADMIN_KEY: ${ADMIN_KEY:?Set ADMIN_KEY}
       DATABASE_URL: postgresql+psycopg://router:${DB_PASSWORD:?Set DB_PASSWORD}@db/router
       REDIS_URL: redis://cache:6379/0
+      ROUTER_MODE: ${ROUTER_MODE:-simulation}
+      QUBRID_API_KEY: ${QUBRID_API_KEY:-}
+      QUBRID_NO_PAID_BALANCE: ${QUBRID_NO_PAID_BALANCE:-}
       PRIMARY_URL: ${PRIMARY_URL:-}
       PRIMARY_MODEL: ${PRIMARY_MODEL:-}
       PRIMARY_KEY: ${PRIMARY_KEY:-}

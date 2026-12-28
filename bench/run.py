@@ -14,6 +14,7 @@ import uvicorn
 
 
 async def run(folder):
+    os.environ["ROUTER_MODE"] = "simulation"
     os.environ["ADMIN_KEY"] = secrets.token_urlsafe(32)
     os.environ["DATABASE_URL"] = "sqlite:///" + str(Path(folder) / "bench.db")
     for k in ["PRIMARY_URL", "SECONDARY_URL", "REDIS_URL"]:

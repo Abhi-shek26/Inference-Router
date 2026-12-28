@@ -24,6 +24,7 @@ async def lifespan(app):
     if len(state.admin) < 20:
         raise RuntimeError("Set ADMIN_KEY to a random secret of at least 20 characters")
     state.providers = configured()
+    state.quota_blocked = False
     state.metrics = Metrics()
     state.circuits = {p.name: Circuit() for p in state.providers}
     state.db = Store()
@@ -80,6 +81,18 @@ async def chat(body: Chat, key=Depends(bearer)):
     state = app.state
     db = state.db
     p = await asyncio.to_thread(db.authenticate, key)
+    if state.providers[0].name == "qubrid":
+        if state.quota_blocked:
+            raise HTTPException(
+                402, "Qubrid quota unavailable. Check your account before restart."
+            )
+        if (
+            body.max_tokens > 1500
+            or sum(len(m.content.encode()) for m in body.messages) > 16000
+        ):
+            raise HTTPException(
+                422, "Qubrid trial limit: 16000 input bytes and 1500 output tokens"
+            )
     await state.limiter.admit(p)
     providers = sorted(state.providers, key=lambda x: x.name != p.preferred)
     start = time.monotonic()
@@ -116,6 +129,12 @@ async def chat(body: Chat, key=Depends(bearer)):
             circuit.complete(ticket, not exc.retryable, exc.retry_after)
             await it.aclose()
             route[-1] += f":{exc.status}"
+            if exc.status == 402 and provider.name == "qubrid":
+                state.quota_blocked = True
+                await finish("quota", 0)
+                raise HTTPException(
+                    402, "Qubrid quota unavailable. Live routing paused."
+                ) from None
             if not exc.retryable:
                 await finish("rejected", 0)
                 raise HTTPException(

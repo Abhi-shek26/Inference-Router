@@ -12,6 +12,8 @@ router = APIRouter()
 @router.get("/admin/status", dependencies=[Depends(admin)])
 def status(request: Request):
     simulated = all(p.url.startswith("mock://") for p in request.app.state.providers)
+    if request.app.state.providers[0].name == "qubrid":
+        return {"mode": "Qubrid trial"}
     return {"mode": "Simulation" if simulated else "Live providers"}
 
 

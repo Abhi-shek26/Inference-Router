@@ -34,6 +34,29 @@ class Provider:
 
 
 def configured():
+    mode = os.getenv("ROUTER_MODE", "simulation")
+    if mode == "simulation":
+        return [
+            Provider(n, "mock://" + n, "simulator") for n in ("primary", "secondary")
+        ]
+    if mode == "qubrid":
+        key = os.getenv("QUBRID_API_KEY", "").strip()
+        if not key or os.getenv("QUBRID_NO_PAID_BALANCE") != "confirmed":
+            raise ValueError(
+                "Confirm an unfunded Qubrid account with free calls and set QUBRID_API_KEY"
+            )
+        return [
+            Provider(
+                "qubrid",
+                "https://api.qubrid.com/api/v1/chat/completions",
+                "openai/gpt-oss-120b",
+                key,
+                0,
+                0,
+            )
+        ]
+    if mode != "custom":
+        raise ValueError("Unknown ROUTER_MODE")
     result = []
     for name in ("PRIMARY", "SECONDARY"):
         url = os.getenv(name + "_URL")
@@ -53,9 +76,9 @@ def configured():
             if min(p.input_rate, p.output_rate) < 0:
                 raise ValueError("Rates must be nonnegative")
             result.append(p)
-    return result or [
-        Provider(n, "mock://" + n, "simulator") for n in ("primary", "secondary")
-    ]
+    if not result:
+        raise ValueError("custom mode needs at least one provider URL")
+    return result
 
 
 class Failure(Exception):
