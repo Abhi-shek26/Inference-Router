@@ -3,11 +3,26 @@ from fastapi.testclient import TestClient
 from gateway.main import app
 
 
+ADMIN = {"Authorization": "Bearer test-admin-123456789012345"}
+
+
+def make(c, budget=1000000, rpm=60):
+    return c.post(
+        "/admin/projects",
+        headers=ADMIN,
+        json={"name": "test", "budget": budget, "rpm": rpm},
+    ).json()
+
+
 @pytest.fixture
-def client(monkeypatch):
+def client(monkeypatch, tmp_path):
+    monkeypatch.setenv("ADMIN_KEY", ADMIN["Authorization"][7:])
+    monkeypatch.setenv("DATABASE_URL", "sqlite:///" + str(tmp_path / "api.db"))
+    monkeypatch.delenv("REDIS_URL", raising=False)
     for name in ("PRIMARY_URL", "SECONDARY_URL"):
         monkeypatch.delenv(name, raising=False)
     with TestClient(app) as c:
+        c.headers["Authorization"] = "Bearer " + make(c)["key"]
         yield c
 
 
@@ -38,3 +53,17 @@ def test_stream(client):
 
 def test_validation(client):
     assert send(client, "").status_code == 422
+
+
+def test_keys(client):
+    assert client.get("/admin/projects").status_code == 401
+    info = make(client, rpm=1)
+    client.headers["Authorization"] = "Bearer " + info["key"]
+    assert send(client).status_code == 200
+    assert send(client).status_code == 429
+    resp = client.post("/admin/projects/" + info["id"] + "/key", headers=ADMIN)
+    assert resp.status_code == 200
+    assert send(client).status_code == 401
+    client.headers["Authorization"] = "Bearer " + make(client, budget=1)["key"]
+    assert send(client).status_code == 402
+    assert send(client).status_code == 402
