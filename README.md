@@ -2,6 +2,31 @@
 
 A self-hosted text chat gateway for comparing routing policies and supervising project spending. One FastAPI service provides an OpenAI-style subset, a React operator console, per-project usage records and Prometheus-format metrics. Simulation is the default.
 
+## Free cloud demo
+
+The optional [Render Blueprint](render.yaml) serves the React console and gateway
+on one HTTPS origin. It is for simulation only. Local Docker is unchanged.
+
+1. Create a dedicated Neon Free database. Copy its direct PostgreSQL connection
+   string with `sslmode=require`. The launcher selects the psycopg driver.
+2. Create an Upstash Redis Free database. Use its TLS `rediss://` URL, not the
+   HTTP REST endpoint. The Blueprint uses Ohio. Choose nearby database
+   regions where available to minimize round trips.
+3. In a free Render workspace without paid overages, create a Blueprint from
+   this repository. Verify one free web service and no paid resources before
+   applying. Enter the two URLs privately as `DATABASE_URL` and `REDIS_URL`.
+   Never commit these values or upload local credentials. Leave Qubrid unset.
+4. First startup initializes the dedicated schema. Check `/health` for liveness
+   and visit `/ready` once to verify both dependencies. Avoid continuous readiness
+   polling, which can consume free database compute. Allow for cold starts.
+5. Sign in at the service URL with the generated Render `ADMIN_KEY`. Keep it
+   private. Create a test project, run a simulation and verify its history
+   after a restart. Only the project key belongs in a consuming backend.
+
+Deploy updates manually. If a provider requires payment or a plan upgrade,
+stop and check allowances. The launcher trusts forwarded headers only for
+this proxy-hosted setup. Do not expose it directly on an unproxied host.
+
 ## Start on Windows
 
 Use Python 3.11+ (tested on 3.14). The local working copy includes an ignored console build. A fresh checkout needs Node 20.19+ and npm to generate it.

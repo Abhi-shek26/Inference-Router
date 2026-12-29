@@ -1,0 +1,18 @@
+services:
+  - type: web
+    name: inference-router-demo
+    runtime: docker
+    plan: free
+    region: ohio
+    autoDeployTrigger: "off"
+    dockerCommand: python -m gateway.free_demo
+    healthCheckPath: /health
+    envVars:
+      - key: ADMIN_KEY
+        generateValue: true
+      - key: DATABASE_URL
+        sync: false
+      - key: REDIS_URL
+        sync: false
+      - key: IR_JSON_LOGS
+        value: "1"
