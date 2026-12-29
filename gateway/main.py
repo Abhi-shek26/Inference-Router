@@ -35,6 +35,7 @@ async def lifespan(app):
     state.circuits = {p.name: Circuit() for p in state.providers}
     state.trial_limit = int(os.getenv("CONSOLE_TRIAL_LIMIT", "0"))
     state.trial = []
+    state.live_project = os.getenv("QUBRID_PROJECT_ID", "").strip()
     if state.trial_limit:
         if not 1 <= state.trial_limit <= 100 or not all(
             p.url.startswith("mock://") for p in state.providers
@@ -118,8 +119,25 @@ def cost(packet, provider):
 
 
 @app.post("/v1/chat/completions")
-async def chat(body: Chat, key=Depends(bearer)):
-    return await complete(body, key)
+async def chat(
+    body: Chat,
+    key=Depends(bearer),
+    x_qubrid_route: Literal["adaptive", "gpt-oss", "nemotron"] | None = Header(None),
+):
+    if x_qubrid_route is None:
+        return await complete(body, key)
+    return await project_trial(body, x_qubrid_route, key)
+
+
+@app.post("/v1/qubrid/{model}/chat/completions")
+async def project_trial(
+    body: Chat, model: Literal["adaptive", "gpt-oss", "nemotron"], key=Depends(bearer)
+):
+    # A dedicated base URL lets clients opt in without changing their headers.
+    state = app.state
+    if not state.trial or not state.live_project:
+        raise HTTPException(403, "Project trials disabled")
+    return await complete(body, key, state.live_project, model)
 
 
 @app.post("/admin/projects/{pid}/trial", dependencies=[Depends(admin)])
@@ -274,10 +292,30 @@ async def complete(body, key, pid=None, model=None):
                 {**decision, "served": provider.name, "path": " > ".join(route)}
             )
         if not body.stream:
+            if is_qubrid:
+                choice = first["choices"][0]
+                empty = not choice["message"]["content"].strip()
+                limited = choice.get("finish_reason") == "length"
+                if empty or limited:
+                    outcome = (
+                        ("empty_limit" if limited else "empty")
+                        if empty
+                        else "truncated"
+                    )
+                    state.routing.observe(provider.name, False, None)
+                    circuit.complete(ticket, False)
+                    await it.aclose()
+                    await finish(outcome, *cost(first, provider))
+                    raise HTTPException(
+                        502, "Incomplete model answer. No automatic retry."
+                    )
             state.routing.observe(provider.name, False, elapsed)
             circuit.complete(ticket, True)
             await it.aclose()
-            await finish("ok", *cost(first, provider))
+            charge, tokens = cost(first, provider)
+            if is_qubrid and tokens is not None:
+                first["usage"].setdefault("total_tokens", tokens)
+            await finish("ok", charge, tokens)
             return JSONResponse(first, headers=headers)
 
         async def events(first, provider, it, circuit, ticket, elapsed):

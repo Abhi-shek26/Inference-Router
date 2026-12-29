@@ -71,3 +71,9 @@ def analytics(
     request: Request, pid: str, window: Literal["1h", "24h", "7d", "30d"] = "24h"
 ):
     return summarize(request.app.state.db, pid, window)
+
+
+@router.get("/trial-usage")
+def trial_usage(request: Request):
+    """Report cumulative attempts even while the trial is disabled."""
+    return {"used": request.app.state.db.trial_count()}

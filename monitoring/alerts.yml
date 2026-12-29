@@ -15,7 +15,7 @@ groups:
           summary: 'Gateway dependency {{ $labels.dependency }} is unavailable'
       - alert: RouterHighFailureRate
         expr: |
-          (sum(increase(ir_requests_total{outcome=~"unavailable|interrupted|empty|empty_limit|aborted"}[5m]))
+          (sum(increase(ir_requests_total{outcome=~"unavailable|interrupted|empty|empty_limit|truncated|aborted"}[5m]))
           / sum(increase(ir_requests_total[5m])) > 0.05)
           and sum(increase(ir_requests_total[5m])) >= 20
         for: 2m

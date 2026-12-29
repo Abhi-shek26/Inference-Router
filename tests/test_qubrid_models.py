@@ -133,3 +133,128 @@ def test_shared_errors_and_partial_output(lab, status):
     if status == 402:
         assert send("nemotron").status_code == 402
     assert calls == [GPT]
+
+
+def test_project_qubrid_opt_in(lab, monkeypatch):
+    _, calls, _, c, pid = lab
+    key = c.headers["X-Project-Key"]
+    headers = {"Authorization": "Bearer " + key}
+    path = "/v1/chat/completions"
+    alias = "/v1/qubrid/adaptive/chat/completions"
+    body = {
+        "model": "default-chat",
+        "messages": [{"role": "user", "content": "Explain gravity"}],
+    }
+    assert c.post(alias, json=body, headers=headers).status_code == 403
+    monkeypatch.setattr(app.state, "live_project", pid)
+    assert c.post(path, json=body, headers=headers).headers["x-provider"] == "primary"
+    other = app.state.db.create("other", 10000, 60, "primary")
+    assert (
+        c.post(
+            alias, json=body, headers={"Authorization": "Bearer " + other["key"]}
+        ).status_code
+        == 403
+    )
+    assert (
+        c.post(
+            alias, json=body, headers={"Authorization": "Bearer invalid"}
+        ).status_code
+        == 401
+    )
+    assert (
+        c.post(
+            path, json=body, headers={**headers, "X-Qubrid-Route": "unknown"}
+        ).status_code
+        == 422
+    )
+    assert c.get("/admin/trial-usage", headers=headers).status_code == 401
+    assert not calls and app.state.db.trial_count() == 0
+
+    replies = [503, 200, 200, 200]
+
+    async def upstream(self, request, **kwargs):
+        data = json.loads(request.content)
+        assert data["stream"] is False
+        assert request.url.host == "api.qubrid.com"
+        assert request.headers["authorization"] == "Bearer test-only"
+        calls.append(data["model"])
+        status = replies.pop(0)
+        return httpx.Response(
+            status,
+            request=request,
+            json={
+                "model": data["model"],
+                "choices": [
+                    {
+                        "message": {"content": "Gravity attracts masses."},
+                        "finish_reason": "stop",
+                    }
+                ],
+                "usage": {"prompt_tokens": 9, "completion_tokens": 3},
+            },
+        )
+
+    monkeypatch.setattr(httpx.AsyncClient, "send", upstream)
+    result = c.post(alias, json=body, headers=headers)
+    assert result.headers["x-provider"] == "nemotron"
+    assert result.json()["usage"]["total_tokens"] == 12
+    row = app.state.db.history(pid)[0]
+    assert (
+        row["id"] == result.headers["x-request-id"]
+        and row["route"] == "gpt-oss:503 > nemotron"
+    )
+    assert row["tokens"] == 12 and row["outcome"] == "ok"
+    assert (
+        c.post(
+            path, json=body, headers={**headers, "X-Qubrid-Route": "adaptive"}
+        ).headers["x-provider"]
+        == "nemotron"
+    )
+    assert (
+        c.post(
+            path, json=body, headers={**headers, "X-Qubrid-Route": "gpt-oss"}
+        ).headers["x-provider"]
+        == "gpt-oss"
+    )
+    assert calls == [GPT, NEM, NEM, GPT]
+    assert c.get("/admin/trial-usage").json() == {"used": 4}
+    monkeypatch.setattr(app.state, "trial_limit", 4)
+    assert c.post(alias, json=body, headers=headers).status_code == 429
+    assert len(calls) == 4
+
+
+@pytest.mark.parametrize(
+    "answer,reason,outcome",
+    [
+        (" ", "length", "empty_limit"),
+        ("", "stop", "empty"),
+        ("half", "length", "truncated"),
+    ],
+)
+def test_incomplete_project_answer(lab, monkeypatch, answer, reason, outcome):
+    _, calls, _, c, pid = lab
+    monkeypatch.setattr(app.state, "live_project", pid)
+
+    async def upstream(self, request, **kwargs):
+        calls.append(request.url.host)
+        return httpx.Response(
+            200,
+            request=request,
+            json={
+                "choices": [{"message": {"content": answer}, "finish_reason": reason}],
+                "usage": {"prompt_tokens": 9, "completion_tokens": 3},
+            },
+        )
+
+    monkeypatch.setattr(httpx.AsyncClient, "send", upstream)
+    reply = c.post(
+        "/v1/qubrid/adaptive/chat/completions",
+        json={
+            "model": "default-chat",
+            "messages": [{"role": "user", "content": "test"}],
+        },
+        headers={"Authorization": "Bearer " + c.headers["X-Project-Key"]},
+    )
+    assert reply.status_code == 502 and calls == ["api.qubrid.com"]
+    row = app.state.db.history(pid)[0]
+    assert row["outcome"] == outcome and row["tokens"] == 12

@@ -180,7 +180,9 @@ async def packets(client, provider, body):
                 raise exc
             if not body.stream:
                 value = json.loads(await resp.aread())
-                if not isinstance(value["choices"][0]["message"]["content"], str):
+                if not isinstance(value["choices"], list) or not isinstance(
+                    value["choices"][0]["message"]["content"], str
+                ):
                     raise Failure(502)
                 yield value
                 return

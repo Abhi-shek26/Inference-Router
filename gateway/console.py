@@ -19,6 +19,7 @@ def status(request: Request):
                 "limit": state.trial_limit,
                 "used": state.db.trial_count(),
                 "paused": state.quota_blocked,
+                "project_id": state.live_project or None,
             },
         }
     simulated = all(p.url.startswith("mock://") for p in request.app.state.providers)

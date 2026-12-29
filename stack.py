@@ -48,6 +48,7 @@ def environment():
             env[prefix + suffix] = ""
     env.update(
         CONSOLE_TRIAL_LIMIT="0",
+        QUBRID_PROJECT_ID="",
         ROUTER_MODE="simulation",
         API_PORT="8100",
         COMPOSE_DISABLE_ENV_FILE="1",
@@ -188,10 +189,24 @@ def main():
     if action == "trial":
         from trial import trial_key
 
-        limit = int(sys.argv[2]) if len(sys.argv) == 3 else 1
+        if len(sys.argv) > 4:
+            raise SystemExit("Use trial [cumulative limit] [project ID].")
+        project_id = sys.argv[3] if len(sys.argv) == 4 else ""
+        if project_id and (
+            len(project_id) != 32
+            or any(c not in "0123456789abcdef" for c in project_id)
+        ):
+            raise SystemExit("Invalid project ID.")
+        limit = int(sys.argv[2]) if len(sys.argv) >= 3 else 1
         if not 1 <= limit <= 100:
             raise SystemExit("Provide a cumulative limit from 1 to 100.")
-        print(f"Enable up to {limit} cumulative console attempts across all projects.")
+        print(
+            f"Enable up to {limit} cumulative Qubrid attempts shared with the console."
+        )
+        if project_id:
+            print(
+                f"Allow explicit API trials for project {project_id}. Each model attempt counts."
+            )
         if (
             not sys.stdin.isatty()
             or input(
@@ -215,6 +230,7 @@ def main():
     if action == "trial":
         env.update(
             CONSOLE_TRIAL_LIMIT=str(limit),
+            QUBRID_PROJECT_ID=project_id,
             QUBRID_API_KEY=key,
             QUBRID_NO_PAID_BALANCE="confirmed",
         )
