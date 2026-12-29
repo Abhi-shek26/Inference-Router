@@ -10,7 +10,7 @@ WORKDIR /app
 COPY requirements*.txt ./
 RUN pip install --no-cache-dir -r requirements-services.txt && useradd -m router
 COPY gateway/ gateway/
-COPY web/index.html web/style.css web/
+COPY web/index.html web/demo.html web/style.css web/
 COPY --from=ui /ui/dist web/dist
 USER router
 EXPOSE 8000

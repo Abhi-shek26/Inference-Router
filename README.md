@@ -4,6 +4,19 @@ A self-hosted text chat gateway for comparing routing policies and supervising p
 
 ## Free cloud demo
 
+Open `/demo` on the running gateway for a public walkthrough. Run **Provider
+failure** to see a simulated 503 followed by a successful secondary response.
+Compare it with **Normal request**, **Lowest cost** and **Complex question**.
+The demo uses fixed examples with the mock providers and routing policies.
+It runs an isolated retry loop and never calls project or paid model endpoints.
+The last six results live in the browser tab until reload. Demo traffic is
+excluded from operator request totals and the project ledger.
+
+In the operator console, **Check service health** takes an on-demand snapshot
+of database and configured Redis readiness, circuit states and per-worker
+request statistics. These counters reset on restart. For durable reporting,
+use the project's Analytics tab. No external monitoring account is required.
+
 The optional [Render Blueprint](render.yaml) serves the React console and gateway
 on one HTTPS origin. It is for simulation only. Local Docker is unchanged.
 

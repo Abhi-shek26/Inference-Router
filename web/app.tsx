@@ -13,6 +13,10 @@ type Entry={id:string,started:number,ms:number|null,charge:number,tokens:number|
 const money=(n:number)=>"$"+(n/1e6).toFixed(6)
 
 function Console(){
+  const [monitor,setMonitor]=useState<{
+    checks:Record<string,boolean>,requests:number,outcomes:Record<string,number>,
+    fallbacks:number,mean_ms:number|null,circuits:Record<string,string>,checked:string
+  }|null>(null)
   const [checking,setChecking]=useState(true)
   const [remember,setRemember]=useState(false)
   const [days,setDays]=useState(7)
@@ -68,6 +72,7 @@ function Console(){
     await refresh()
   }
   async function signOut(){
+    setMonitor(null)
     const res=await fetch("/admin/session",{method:"DELETE",headers:consoleHeaders})
     if(!res.ok)throw Error("Sign out failed. Check the gateway and retry.")
     if("BroadcastChannel" in window){
@@ -188,9 +193,25 @@ function Console(){
       </div>
       <p className="session-note">{remember?"Use only on a trusted device.":"This browser session lasts up to 8 hours."}</p>
       <button className="primary" disabled={busy}>{busy?"Signing in...":"Open console"}</button>
+      <a href="/demo">Try the public routing demo</a>
     </form>:<>
       <div className="line"><h1>Overview</h1><button disabled={busy} onClick={()=>run(()=>refresh())}>Refresh</button>
+        <a href="/demo" target="_blank" rel="noreferrer">Public demo ↗</a>
+        <button disabled={busy} onClick={()=>run(async()=>{
+          setMonitor(null)
+          const data=await api("/admin/monitor")
+          setMonitor({...data,checked:new Date().toLocaleTimeString()})
+        })}>Check service health</button>
       <button className="primary" onClick={()=>setAdding(!adding)}>{adding?"Cancel":"+ New project"}</button></div>
+      {monitor&&<section className="panel" aria-live="polite">
+        <div className="line"><h2>Service health · {monitor.checked}</h2>
+          <button onClick={()=>setMonitor(null)}>Close</button></div>
+        <div className="line">{Object.entries(monitor.checks).map(([name,ok])=>
+          <strong key={name} style={{color:ok?"#06705a":"#b32b32"}}>{name} · {ok?"Ready":"Unavailable"}</strong>)}</div>
+        <p>Provider circuits · {Object.entries(monitor.circuits).map(([k,v])=>k+" "+v).join(" · ")}</p>
+        <p>All projects on this worker since startup · {monitor.requests} requests · {monitor.fallbacks} fallbacks · mean latency {monitor.mean_ms===null?"—":monitor.mean_ms+" ms"}</p>
+        <p>{Object.entries(monitor.outcomes).map(([k,v])=>k+" "+v).join(" · ")}</p>
+      </section>}
       {(adding||!projects.length)&&<form className="panel line" onSubmit={e=>{
         e.preventDefault()
         const fields=new FormData(e.currentTarget)
