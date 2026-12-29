@@ -1,3 +1,5 @@
+import {Integration} from "./Integration"
+import {chooseProject,isCheck} from "./project.mjs"
 import {Analytics} from "./Analytics"
 import {readReply} from "./stream.mjs"
 import React, {useEffect,useState} from "react"
@@ -17,7 +19,10 @@ function Console(){
   const [expires,setExpires]=useState(0)
   const [projects,setProjects]=useState<Project[]|null>(null)
   const [pid,setPid]=useState("")
-  const [analytics,showAnalytics]=useState(false)
+  const [view,setView]=useState("Activity")
+  const [updated,setUpdated]=useState("")
+  const [stale,setStale]=useState(false)
+  const [watch,setWatch]=useState(true)
   const [revision,bump]=useState(0)
   const [search,setSearch]=useState("")
   const [outcome,filterOutcome]=useState("")
@@ -29,7 +34,7 @@ function Console(){
   const [adding,setAdding]=useState(false)
   const [reply,setReply]=useState("")
   const [mode,setMode]=useState("")
-  const [trial,setTrial]=useState<{limit:number,used:number,paused:boolean}|null>(null)
+  const [trial,setTrial]=useState<{limit:number,used:number,paused:boolean,project_id?:string|null}|null>(null)
   const [simRanks,setRanks]=useState<ProviderRank[]>([])
   const [trialRanks,setTrialRanks]=useState<ProviderRank[]>([])
   const [model,setModel]=useState("gpt-oss")
@@ -40,6 +45,7 @@ function Console(){
   const blocked=!!trial&&(trial.paused||trial.used>=trial.limit)
   const project=projects?.find(p=>p.id===pid)
   const [decision,setDecision]=useState<Decision|null>(null)
+  const connected=!!pid&&trial?.project_id===pid
   const policies=<>{basePolicies}{mode==="Simulation"&&<>
     <option value="cost">Cost-aware</option>
     <option value="complexity">Complexity-aware</option>
@@ -47,8 +53,8 @@ function Console(){
   const explore=mode==="Simulation"&&!live&&(project?.preferred==="cost"||project?.preferred==="complexity")
   const base="/admin/projects"
   const consoleHeaders={"X-IR-Console":"1","Content-Type":"application/json"}
-  async function api(path:string,data?:unknown){
-    const res=await fetch(path,{method:data?"POST":"GET",cache:"no-store",headers:consoleHeaders,body:data?JSON.stringify(data):undefined})
+  async function api(path:string,data?:unknown,signal?:AbortSignal){
+    const res=await fetch(path,{method:data?"POST":"GET",cache:"no-store",signal,headers:consoleHeaders,body:data?JSON.stringify(data):undefined})
     if(res.headers.has("X-Session-Expired"))location.reload()
     const value=await res.json()
     if(!res.ok) throw Error(typeof value.detail==="string"?value.detail:"Check your request settings.")
@@ -108,11 +114,46 @@ function Console(){
     setTrial(info.trial||null)
     if(!info.trial)setLive(false)
     const all:Project[]=await api(base)
-    const next=id||all[0]?.id||""
+    let saved=""
+    try{saved=localStorage.getItem("ir-selected-project")||""}catch{}
+    const next=chooseProject(all,id,info.trial?.project_id,saved)
     const history=next?await api(base+"/"+next+"/requests"):[]
     if(next!==pid){setSearch("");filterOutcome("");setReply("");setDecision(null);setKey("");setLive(false);setModel("gpt-oss");reveal(false)}
+    try{localStorage.setItem("ir-selected-project",next)}catch{}
+    setStale(false);setUpdated(new Date().toLocaleTimeString())
     bump(n=>n+1);setRows(history);setProjects(all);setPid(next)
   }
+  // Never overwrite playground inputs, credentials or a later project selection.
+  useEffect(()=>{
+    if(!pid||busy||!watch)return
+    const controller=new AbortController()
+    const signal=controller.signal
+    let pending=false
+    const sync=async()=>{
+      if(document.hidden||pending||signal.aborted)return
+      pending=true
+      try{
+        const [history,all,info]=await Promise.all([
+          api(base+"/"+pid+"/requests",undefined,signal),
+          api(base,undefined,signal),api("/admin/status",undefined,signal)
+        ])
+        if(signal.aborted)return
+        if(!all.some((p:Project)=>p.id===pid))throw Error("Project unavailable")
+        setRows(history);setProjects(all);setTrial(info.trial||null);setMode(info.mode)
+        if(!info.trial)setLive(false)
+        setUpdated(new Date().toLocaleTimeString());setStale(false)
+      }catch{if(!signal.aborted)setStale(true)}
+      finally{pending=false}
+    }
+    const timer=window.setInterval(sync,5000)
+    document.addEventListener("visibilitychange",sync)
+    window.addEventListener("focus",sync)
+    return ()=>{
+      controller.abort();window.clearInterval(timer)
+      document.removeEventListener("visibilitychange",sync)
+      window.removeEventListener("focus",sync)
+    }
+  },[pid,busy,watch])
   async function rotate(revoke:boolean){
     if(!confirm("The existing key will stop working immediately. Continue?"))return
     const result=await api(base+"/"+pid+"/key?revoke="+revoke,{})
@@ -148,14 +189,14 @@ function Console(){
       <p className="session-note">{remember?"Use only on a trusted device.":"This browser session lasts up to 8 hours."}</p>
       <button className="primary" disabled={busy}>{busy?"Signing in...":"Open console"}</button>
     </form>:<>
-      <div className="line"><h1>Overview</h1><small>{live?"Qubrid trial":mode}</small><button disabled={busy} onClick={()=>run(()=>refresh())}>Refresh</button>
+      <div className="line"><h1>Overview</h1><button disabled={busy} onClick={()=>run(()=>refresh())}>Refresh</button>
       <button className="primary" onClick={()=>setAdding(!adding)}>{adding?"Cancel":"+ New project"}</button></div>
       {(adding||!projects.length)&&<form className="panel line" onSubmit={e=>{
         e.preventDefault()
         const fields=new FormData(e.currentTarget)
         run(async()=>{
           const created=await api(base,{name:fields.get("name"),budget:Math.round(Number(fields.get("budget"))*1e6),rpm:Number(fields.get("rpm")),preferred:fields.get("preferred")})
-          await refresh(created.id);reveal(false);setKey(created.key);setAdding(false)
+          await refresh(created.id);setView("Playground");reveal(false);setKey(created.key);setAdding(false)
         })
       }}>
         <label>Project<input name="name" placeholder="SolveAI" maxLength={64} required/></label>
@@ -165,18 +206,28 @@ function Console(){
         <button className="primary" disabled={busy}>Create project</button>
       </form>}
       {project&&<>
-        <div className="line"><select aria-label="Active project" disabled={busy} value={pid} onChange={e=>run(()=>refresh(e.target.value))}>{projects.map(p=><option key={p.id} value={p.id}>{p.name} · {p.id.slice(0,6)}</option>)}</select>
-        <label>{live?"Simulation routing":"Routing"}<select disabled={busy||live||ranks.length<2} value={project.preferred} onChange={e=>{
+        <div className="line projectbar">
+          <label>Active project<select aria-label="Active project" disabled={busy} value={pid} onChange={e=>run(()=>refresh(e.target.value))}>
+            {projects.filter(p=>!isCheck(p)).map(p=><option key={p.id} value={p.id}>{p.name} · {p.id.slice(0,6)}{trial?.project_id===p.id?" / Live API":""}</option>)}
+            {projects.some(isCheck)&&<optgroup label="Stack checks">{projects.filter(isCheck).map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</optgroup>}
+          </select></label>
+          <span>{project.rpm} RPM · {money(project.budget)} monthly limit</span>
+          {connected&&trial&&<span className="enabled">Qubrid API enabled · {trial.paused?"Paused":Math.max(0,trial.limit-trial.used)+" shared attempts left"}</span>}
+          {!connected&&trial?.project_id&&projects.some(p=>p.id===trial.project_id)&&<button disabled={busy} onClick={()=>run(()=>refresh(trial.project_id!))}>View live project</button>}
+        </div>
+        <div className="views" role="group" aria-label="Project view">
+          {["Activity","Playground","Analytics","Connect"].map(name=><button key={name} disabled={busy} aria-pressed={view===name} onClick={()=>setView(name)}>{name}</button>)}
+        </div>
+        {view==="Analytics"&&<Analytics key={pid} pid={pid} revision={revision}/>}
+        {view==="Connect"&&<Integration key={pid} enabled={connected} mode={mode} active={!!project.prefix}/>}
+        {view==="Activity"&&<section>{stats.map(([label,value])=><article key={label}><span>{label}</span><b>{value}</b></article>)}</section>}
+        <div hidden={view!=="Playground"}>
+        <div className="line">
+        <label>{mode==="Simulation"?"Simulation routing":"Routing"}<select disabled={busy||live||ranks.length<2} value={project.preferred} onChange={e=>{
           const preferred=e.target.value
           run(async()=>{await api(base+"/"+pid+"/routing",{preferred});setDecision(null);setReply("");await refresh()})
         }}>{policies}</select></label>
-        <span>{project.rpm} RPM · {money(project.budget)} limit</span></div>
-        <div className="views" role="group" aria-label="Project view">
-          <button disabled={busy} aria-pressed={!analytics} onClick={()=>showAnalytics(false)}>Playground</button>
-          <button disabled={busy} aria-pressed={analytics} onClick={()=>showAnalytics(true)}>Analytics</button>
-        </div>
-        {analytics&&<Analytics key={pid} pid={pid} revision={revision}/>}
-        <div hidden={analytics}>
+        <span>Playground · {live?"Qubrid trial":mode}</span></div>
         {(live?model==="adaptive":project.preferred==="adaptive")&&<div className="panel">
           <h2>Adaptive routing</h2>
           {ranks.length<2?<p>Single-provider route. Adaptive selection is inactive.</p>:<>
@@ -186,7 +237,6 @@ function Console(){
             <p>Lower scores win. Each failure counts as 30 seconds. Uses up to 20 recent streams per provider across projects on this worker, within the last minute. Unsampled providers get a turn first.</p>
           </>}
         </div>}
-        <section>{stats.map(([label,value])=><article key={label}><span>{label}</span><b>{value}</b></article>)}</section>
         <div className="panel">
           <div className="line"><h2>Project access</h2><code>{project.prefix?project.prefix+"…":"Revoked"}</code><button disabled={busy} onClick={()=>run(()=>rotate(false))}>Rotate key</button><button disabled={busy||!project.prefix} onClick={()=>run(()=>rotate(true))}>Revoke</button></div>
           {key&&<p>Save this key before leaving. <code>{revealed?key:"••••••••"}</code> <button onClick={()=>reveal(!revealed)}>{revealed?"Hide":"Reveal"}</button> <button onClick={()=>run(()=>navigator.clipboard.writeText(key))}>Copy key</button></p>}
@@ -241,15 +291,18 @@ function Console(){
         </div>
         </div>
         <div className="panel"><div className="line"><h2>Request history</h2>
+          <span className={stale?"stale":"sync"}>{stale?"Refresh failed. Showing previous results.":"Updated "+updated}</span>
+          <label className="watch"><input type="checkbox" checked={watch} onChange={e=>setWatch(e.target.checked)}/>Auto-refresh every 5s</label>
+        </div><div className="line filters">
           <input type="search" placeholder="Route or request ID" aria-label="Search request history" value={search} onChange={e=>setSearch(e.target.value)}/>
           <select aria-label="Filter by outcome" value={outcome} onChange={e=>filterOutcome(e.target.value)}>
             <option value="">All outcomes</option>
             {Array.from(new Set([...rows.map(r=>r.outcome),outcome].filter(Boolean))).sort().map(o=><option key={o}>{o}</option>)}
           </select>
-        </div><p>Latest 100 requests · Local time · Costs in USD · No prompts stored</p>
-        <div className="scroll"><table><thead><tr>{["Time","Outcome","Provider path","Latency","Tokens","Charge / hold"].map(t=><th key={t}>{t}</th>)}</tr></thead>
-        <tbody>{matches.map(r=><tr key={r.id} title={r.id}><td>{new Date(r.started*1000).toLocaleString()}</td><td><em className={r.outcome}>{r.outcome}</em></td><td>{r.route||"—"}</td><td>{r.ms===null?"—":r.ms+" ms"}</td><td>{r.tokens??"—"}</td><td>{money(r.charge)}</td></tr>)}</tbody></table></div>
-        {rows.length>0&&!matches.length&&<p>No matching requests.</p>}{!rows.length&&<p>Send a request above to see its route and latency.</p>}</div>
+        <button disabled={!search&&!outcome} onClick={()=>{setSearch("");filterOutcome("")}}>Clear filters</button></div><p>Latest 100 requests · Local time · Costs in USD · No prompts stored</p>
+        <div className="scroll"><table><thead><tr>{["Time","Outcome","Provider path","Latency","Tokens","Charge / hold","Request ID"].map(t=><th key={t}>{t}</th>)}</tr></thead>
+        <tbody>{matches.map(r=><tr key={r.id} title={r.id}><td>{new Date(r.started*1000).toLocaleString()}</td><td><em className={r.outcome}>{r.outcome}</em></td><td>{r.route||"—"}</td><td>{r.ms===null?"—":r.ms+" ms"}</td><td>{r.tokens??"—"}</td><td>{money(r.charge)}</td><td><details className="request-id"><summary>{r.id.slice(0,8)}</summary><code>{r.id}</code></details></td></tr>)}</tbody></table></div>
+        {rows.length>0&&!matches.length&&<p>No matching requests.</p>}{!rows.length&&<p>No requests recorded for this project. Use Connect to send a request from your backend or try Playground.</p>}</div>
       </>}
     </>}
   </main>

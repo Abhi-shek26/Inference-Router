@@ -27,7 +27,7 @@ jobs:
       - run: ruff check gateway tests bench stack.py trial.py ops.py && ruff format --check gateway tests bench stack.py trial.py ops.py
       - run: npm install && npm run build
         working-directory: web
-      - run: node --test web/stream.test.mjs
+      - run: node --test web/stream.test.mjs web/project.test.mjs
       - run: python -m pytest -q
         env:
           TEST_DATABASE_URL: postgresql+psycopg://postgres:ci_only@localhost/postgres

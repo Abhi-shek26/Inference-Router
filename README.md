@@ -27,6 +27,14 @@ On a trusted device, check Remember me and select 1, 7 or 30 days. The default s
 
 The console exchanges the operator key for an opaque HttpOnly cookie scoped to /admin. The database stores a keyed digest and an absolute expiration. A gateway restart preserves access when the database, origin and ADMIN_KEY stay the same. The standalone launcher generates a fresh key if none is configured. Use HTTPS outside loopback. Existing bearer-authenticated clients can keep using their keys.
 
+### Find a request from another application
+
+Open Activity on the gateway that your application calls. On initial load, the console selects the project enabled for live API trials, otherwise the last project selected in this browser or an active project. The selector groups the automated stack checks separately. Switching projects does not change application routing.
+
+While the tab is visible, request history, project usage and trial counts refresh every five seconds. Switch off auto-refresh to inspect a fixed set of rows. Expand a request ID or paste the ID from the client into search. Only requests that reach the gateway ledger appear here. SolveAI local arithmetic and direct Gemini image calls do not appear.
+
+Connect provides server-side Node.js and Python examples with a runtime project key. It defaults to the standard endpoint. Choose Qubrid explicitly for the authorized trial project. No example is executed by the console. Use Playground for manual prompts and project key management.
+
 ### Project analytics
 
 Open Analytics under the project selector. Choose the last hour, 24 hours, 7 days or 30 days. The report refreshes every 30 seconds while open. Hover, focus or tap a chart column for its local time range and value. The chart includes all recorded requests started in that window. Request history below it searches the latest 100 entries independently by route, request ID and outcome.
@@ -131,7 +139,7 @@ Single runs on Windows, 28 December 2026. The optimized store reuses parameteriz
 | Optimized | 1,000 | 32 | 76.90 | 400.54 | 510.89 | 792.44 | 100 / 100 |
 | Optimized | 10,000 | 10 | 100.60 | 92.96 | 146.47 | 179.64 | 1,000 / 1,000 |
 
-Every run completed without client errors and passed accounting checks. The 10,000-request run took 99.4 seconds. The client and ledger agreed on 300,000 simulated tokens and $0.80 in simulated charges. Ten workers performed better than 32 for this local setup. Benchmark PostgreSQL and Redis separately before choosing production concurrency.
+Every run completed without client errors and passed accounting checks. The 10,000-request run took 99.4 seconds. The client and ledger agreed on 300,000 simulated tokens and $0.80 in simulated charges. Ten workers performed better than 32 for this local setup. See the [PostgreSQL and Redis benchmark](BENCHMARKS.md) for the separate Docker run.
 
 ### Earlier 200-request comparison on Windows
 
@@ -209,3 +217,12 @@ Invoke-RestMethod http://127.0.0.1:8200/ready
 ```
 
 This overlay is a single-host starting point. Configure TLS termination, trusted proxy forwarding, secret management and access controls before exposing the service. The overlay does not provision cloud infrastructure or external monitoring.
+
+
+## Opt-in Qubrid trials for one external text application
+
+Keep the local Docker stack in simulation for normal traffic. Verify free calls for both models, no paid balance and no automatic payments before enabling trials. The gateway cannot verify billing. Check the cumulative attempt count with operator-authenticated GET /admin/trial-usage. Use `python stack.py trial LIMIT PROJECT_ID` with a total limit of 1 to 100 and the full 32-character project ID. Without a project ID the trial is console-only. Never give the application the operator or Qubrid key.
+
+On the application backend, use its project bearer key and send the usual text body with model `default-chat`. To opt in, supply `X-Qubrid-Route: adaptive` on POST /v1/chat/completions, or set the client base URL to `http://127.0.0.1:8100/v1/qubrid/adaptive` for clients that append /chat/completions. Replace adaptive with gpt-oss or nemotron to pin a model. No live call is made by the stack startup checks. Ordinary calls without opt-in continue to use simulation on this stack.
+
+Adaptive fallback consumes another attempt. The console and application share a persistent counter. The trial records zero configured charges, so the attempt limit is the control for this mode. Check the request ID, final provider, history and model counters. Incomplete non-streaming answers return HTTP 502 without replay. Run `python stack.py up` to disable trials while preserving the database.
