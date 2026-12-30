@@ -2,7 +2,11 @@
 
 **An inference gateway that routes text requests, recovers from provider failures and tracks usage per project.** Applications call one OpenAI-style chat endpoint. Operators can trace a request across attempts without storing prompts or answers in the gateway ledger.
 
-[Run the public demo](https://inference-router-demo.onrender.com/demo) · [Watch the walkthrough](walkthrough.webm) · [Read the benchmarks](BENCHMARKS.md) · [Set up the gateway](OPERATIONS.md)
+[**Explore the guest dashboard**](https://inference-router-demo.onrender.com/guest) · [Run the public demo](https://inference-router-demo.onrender.com/demo) · [Watch the walkthrough](walkthrough.webm) · [Read the benchmarks](BENCHMARKS.md) · [Set up the gateway](OPERATIONS.md)
+
+## Explore without signing in
+
+Open the [guest dashboard](https://inference-router-demo.onrender.com/guest) and select **Run fallback test**. Follow the new request ID in **Activity**, try your own sample text in **Playground**, then compare **Analytics** and **Monitoring**. The gateway runs the real simulation code. Sample projects, budget totals and recent results live in browser memory and reset on reload. Use non-sensitive text. No project key, operator login or paid provider is involved.
 
 ## See a request recover
 
