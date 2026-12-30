@@ -18,7 +18,7 @@ request statistics. These counters reset on restart. For durable reporting,
 use the project's Analytics tab. No external monitoring account is required.
 
 The optional [Render Blueprint](render.yaml) serves the React console and gateway
-on one HTTPS origin. It is for simulation only. Local Docker is unchanged.
+on one HTTPS origin. It defaults to simulation. Local Docker is unchanged.
 
 1. Create a dedicated Neon Free database. Copy its direct PostgreSQL connection
    string with `sslmode=require`. The launcher selects the psycopg driver.
@@ -39,6 +39,33 @@ on one HTTPS origin. It is for simulation only. Local Docker is unchanged.
 Deploy updates manually. If a provider requires payment or a plan upgrade,
 stop and check allowances. The launcher trusts forwarded headers only for
 this proxy-hosted setup. Do not expose it directly on an unproxied host.
+
+### Optional private SolveAI check
+
+Keep the public demo and ordinary requests simulated. For one explicitly
+authorized prepaid check, first verify the current GPT-OSS 120B price and
+that the shared trial counter is zero. Do not reset the counter. Configure
+the gateway service together with these private environment settings.
+
+- `IR_SOLVEAI_TRIAL=one-gpt-oss-under-1-cent`
+- `CONSOLE_TRIAL_LIMIT=1`
+- `QUBRID_PROJECT_ID` set to the full ID of the SolveAI Cloud project
+- `QUBRID_API_KEY` stored only on the gateway
+
+Leave `QUBRID_NO_PAID_BALANCE` unset. Keep `ROUTER_MODE=simulation`.
+The SolveAI backend uses the existing project key and a separate random
+64-character lowercase hexadecimal `SOLVEAI_TRIAL_CODE`. Never use an
+operator or provider key as this code. Open SolveAI at `/#private-trial`
+and enter the code with a short, non-sensitive question.
+
+The project can send one non-streaming GPT-OSS request with at most two
+messages, 1,024 content bytes and 512 output tokens. The attempt is claimed
+in PostgreSQL before dispatch, including on provider errors. The operator
+playground cannot use this route. The ledger estimates cost at one
+microdollar per token rounded up from the catalog rates. Check actual charges
+in Qubrid. Token limits assume the verified rates and do not enforce a
+provider-side dollar limit. After testing, remove the four trial settings
+and the SolveAI code, redeploy and verify simulation and readiness.
 
 ## Start on Windows
 
