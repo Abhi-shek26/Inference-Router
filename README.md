@@ -1,115 +1,106 @@
 # InferenceRouter
 
-**An inference gateway that routes text requests, recovers from provider failures and tracks usage per project.** Applications call one OpenAI-style chat endpoint. Operators can trace a request across attempts without storing prompts or answers in the gateway ledger.
+InferenceRouter sits between your application backend and its text generation providers. Your app sends one chat request. The gateway chooses a provider, handles eligible failures and records the route, latency and estimated cost against a project budget.
 
-[**Explore the guest dashboard**](https://inference-router-demo.onrender.com/guest) · [Run the public demo](https://inference-router-demo.onrender.com/demo) · [Watch the walkthrough](walkthrough.webm) · [Read the benchmarks](BENCHMARKS.md) · [Set up the gateway](OPERATIONS.md)
+[**Explore as guest**](https://inference-router-demo.onrender.com/guest) · [Run a guided demo](https://inference-router-demo.onrender.com/demo) · [Watch the walkthrough](walkthrough.webm)
 
-## Explore without signing in
+## Try a provider failure
 
-Open the [guest dashboard](https://inference-router-demo.onrender.com/guest) and select **Run fallback test**. Follow the new request ID in **Activity**, try your own sample text in **Playground**, then compare **Analytics** and **Monitoring**. The gateway runs the real simulation code. Sample projects, budget totals and recent results live in browser memory and reset on reload. Use non-sensitive text. No project key, operator login or paid provider is involved.
+Open **Explore as guest** and click **Run fallback test**. The primary returns `503` before sending text. The secondary returns `200`. Expand the newest request in **Activity** to see the request ID. In **Playground**, try a full outage and compare the results in **Analytics** and **Monitoring**.
 
-## See a request recover
+No account, key, fork or installation is required. The free host may take a moment to wake up.
 
-Open the [routing demo](https://inference-router-demo.onrender.com/demo), choose **Provider failure** and click **Run simulation**. The primary returns HTTP 503 before sending text. The secondary answers with HTTP 200. Compare that path with **Normal request**, **Lowest cost** and **Complex question**.
+![A simulated request recovers from a primary provider failure](walkthrough.gif)
 
-The demo runs fixed prompts against isolated mock providers. It needs no key, spends no credits and writes nothing to project history. The free host may take a moment to wake up.
+## Choose your starting point
 
-![Animated routing walkthrough showing primary failure, secondary recovery and a project trace](walkthrough.gif)
-
-## What was measured
-
-| Environment | Workload | Observed result |
+| Goal | Where to start | Access |
 | --- | --- | --- |
-| Local Docker with PostgreSQL and Redis | 1,000 simulated requests, 10 workers | **86.05 requests/s**, 166.35 ms p95 and 100/100 injected failures recovered |
-| Local SQLite, three repeat runs | 3 × 1,000 simulated requests, 10 workers | **3,000 successful responses**, 300/300 recoveries and matching token and charge totals in every run |
-| Deployed SolveAI → InferenceRouter → Qubrid | One private GPT-OSS 120B request | **183 tokens**, 406 ms at the provider, 676.93 ms at the gateway and 1,513 ms in SolveAI |
+| Explore the dashboard with sample projects | [Guest dashboard](https://inference-router-demo.onrender.com/guest) | Public |
+| Compare four fixed routing scenarios | [Guided demo](https://inference-router-demo.onrender.com/demo) | Public |
+| Send requests from an app | [Node.js and Python integration](INTEGRATION.md) | Project key from your gateway operator |
+| Run your own instance or manage projects | [Setup and operator access](OPERATIONS.md) | Your deployment's `ADMIN_KEY` |
+| Review performance and limitations | [Benchmarks and live trace](BENCHMARKS.md) | Public |
 
-The load tests measure gateway behavior with simulated providers. The live request verifies integration only. Its latency measurements overlap. [Method, run-by-run results and limitations](BENCHMARKS.md)
+The hosted preview has no public admin account or key signup. If you want your own admin console, run a separate instance. If your team already runs one, ask its operator for a project key and gateway URL.
 
-## Architecture
-
-```mermaid
-flowchart TD
-    A["SolveAI or another backend"] -->|"Project key"| G["FastAPI gateway"]
-    G -->|"Project data and budget holds"| P[("PostgreSQL ledger")]
-    G -->|"Check request quota"| R[("Redis token bucket")]
-    G --> D{"Routing policy and circuit state"}
-    D --> F["Primary provider"]
-    D --> S["Secondary provider"]
-    D -. "Private trial only" .-> Q["Qubrid GPT-OSS"]
-    F --> U["Finalize usage and outcome"]
-    S --> U
-    Q --> U
-    U --> P
-    C["React operator console"] -->|"History and analytics"| G
-    M["Prometheus"] -->|"Scrape metrics"| G
-    V["Grafana"] --> M
-```
-
-Authentication comes before rate limiting. The gateway only reserves budget after the rate check passes. PostgreSQL stores projects, budget reservations and request history. Redis shares rate limits across workers. Each worker maintains its own circuit state, latency samples and counters. The local quick start uses SQLite and in-memory rate limits. Prometheus and Grafana are optional.
-
-### What happens when a provider fails?
+## How the pieces fit together
 
 ```mermaid
-sequenceDiagram
-    participant C as Client backend
-    participant G as Gateway
-    participant L as Ledger
-    participant P as Primary
-    participant S as Secondary
-    C->>G: POST /v1/chat/completions
-    Note over G: Authenticate, check rate limit and rank routes
-    G->>L: Reserve estimated maximum once
-    G->>P: Attempt request
-    alt Retryable failure before output
-        P-->>G: 503
-        G->>S: Try eligible secondary
-        S-->>G: Answer and token usage
-        G->>L: Record both attempts and reconcile usage
-        G-->>C: Answer, provider and request ID
-    else Stream interrupted after output begins
-        P-->>G: Partial stream
-        G-->>C: Forward received text
-        P--xG: Connection lost
-        G->>L: Record interruption
-        G-->>C: End stream without replay
-    end
+flowchart LR
+    A["App backend"] -->|"Project key"| G["FastAPI gateway"]
+    O["Operator console"] -->|"Admin session"| G
+    G --> L[("SQLite or PostgreSQL")]
+    G --> R["Local or Redis rate limiter"]
+    G --> P["Routing and circuit breakers"]
+    P --> F["Primary"]
+    P --> S["Secondary"]
+    V["Guest dashboard or guided demo"] --> D["Isolated simulation"]
+    D --> M["Mock providers"]
 ```
 
-Replaying a partial answer could duplicate text or combine incompatible completions. Once streaming starts, the gateway ends an interrupted stream without switching providers. If usage is missing, the ledger retains the reservation for review.
+### Public preview
 
-## Engineering decisions
+The [guest dashboard](web/Guest.tsx) starts with two sample projects. It sends up to 500 characters of trimmed text to `POST /guest/run`. The [server](gateway/console.py) runs the selected policy against mock providers and returns an attempt list, reply, usage and timing. Use non-sensitive examples because text reaches the server.
 
-| Problem | Implementation |
-| --- | --- |
-| Providers slow down or fail | [Adaptive routing](gateway/routing.py) ranks recent first-packet times and penalizes retryable failures. [Circuit breakers](gateway/reliability.py) let one recovery probe through after cooldown. |
-| Multiple clients compete for quota | [One Redis script](gateway/limits.py) refills and consumes tokens atomically using Redis time. A Redis error blocks admission. |
-| Concurrent requests could exceed a budget | [Conditional SQL updates](gateway/store.py) reserve estimated costs in integer microdollars before dispatch and reconcile them on completion. Estimates can differ from provider invoices. |
-| Operators need to explain a response | [The console](web/app.tsx) links request IDs to routes, latency, outcomes, token counts and charges. [Health checks](gateway/console.py) separate dependency readiness from worker counters. |
+Each tab holds the latest 100 entries per sample project. **Reset demo** or a reload restores the examples. Guest charts describe those entries. The guided `/demo` uses fixed inputs instead. Neither path uses project credentials, writes to the project ledger or calls a paid provider. Public simulations skip project admission controls and live circuit state.
 
-## Try it locally
+### Application traffic
 
-Use Python 3.11+ and Node.js 20.19+ in a fresh checkout. In PowerShell, run the following commands.
+1. The [gateway](gateway/main.py) validates the text request and identifies the project from its bearer key. The [rate limiter](gateway/limits.py) checks the project's requests per minute.
+2. The [router](gateway/routing.py) orders candidates. The [ledger](gateway/store.py) reserves the estimated maximum cost once, including the more expensive eligible fallback.
+3. The gateway checks [circuit state](gateway/reliability.py) before dispatch. A retryable failure before the first packet can move the request to the next provider. Once streaming begins, switching providers could duplicate text, so an interrupted stream ends there.
+4. The ledger records the route and outcome under one request ID. Reported token usage determines the final charge. Missing usage can leave the estimate in place. Request history excludes prompt and answer bodies.
+5. The operator can search **Activity** by `X-Request-ID`, compare projects in the console and inspect service health. Optional Prometheus and Grafana monitor the running gateway.
+
+Local development uses SQLite and a single worker with in-memory limits. Shared deployments use PostgreSQL and Redis. Circuit state, recent latency samples and metrics remain local to each worker.
+
+## Run locally
+
+Use Python 3.11+, Node.js 20.19+ and npm. A fresh checkout starts in simulation with no provider credentials required.
+
+```sh
+git clone https://github.com/Abhi-shek26/Inference-Router.git
+cd Inference-Router
+python -m venv .venv
+```
+
+**Windows PowerShell**
 
 ```powershell
-python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 python -m pip install -r requirements-dev.txt
 .\start.ps1
 ```
 
-Open [the local demo](http://127.0.0.1:8000/demo) or sign in to [the operator console](http://127.0.0.1:8000) with the key printed by the launcher. Create a project with the primary provider selected. In **Playground**, send `/fail` in Simulation mode. Search **Activity** for the returned request ID.
+**macOS or Linux**
 
-For an application backend, use a project key in the [Python example](OPERATIONS.md#connect-a-client). Keep the operator key private. The API supports text chat and server-sent events. Image requests are outside this gateway’s scope.
-
-## Verify the implementation
-
-```powershell
-python -m pytest -q
-python -m bench.run --requests 1000 --concurrency 10
-python ops.py bench --requests 1000 --concurrency 10
+```sh
+source .venv/bin/activate
+python -m pip install -r requirements-dev.txt
+(cd web && npm install && npm run build)
+export ADMIN_KEY="$(python -c 'import secrets; print(secrets.token_urlsafe(32))')"
+printf 'Local operator key: %s\n' "$ADMIN_KEY"
+python -m uvicorn gateway.main:app --host 127.0.0.1 --port 8000
 ```
 
-The last command requires Docker and creates a disposable PostgreSQL and Redis stack. Neither benchmark calls a live model.
+Open the [local console](http://127.0.0.1:8000/) with the key from your private terminal. Choose **+ New project**, select primary first, create the project and save its key. Send `/fail` in **Playground** and check **Activity**. The [local guest dashboard](http://127.0.0.1:8000/guest) stays separate.
 
-[Docker setup](OPERATIONS.md#local-docker-lab) · [Monitoring and recovery](OPERATIONS.md#operations) · [Live configuration](OPERATIONS.md#live-configuration) · [Private SolveAI check](OPERATIONS.md#optional-private-solveai-check)
+For a Docker stack, Render deployment, persistent credentials or live providers, follow the [operator guide](OPERATIONS.md). For an end-to-end client check, follow the [integration guide](INTEGRATION.md).
+
+## Results and scope
+
+A local PostgreSQL and Redis run served **1,000 simulated requests at 86.05 requests/s** with 166.35 ms p95 latency and 100 of 100 injected failures recovered. A separate private SolveAI request verified the live GPT-OSS path. That trial is disabled. [Workloads, timings and caveats](BENCHMARKS.md)
+
+The API covers text chat and server-sent events. It does not implement the full OpenAI API, image input, tool calls or individual operator accounts.
+
+## Development checks
+
+```sh
+python -m pytest -q
+node --test web/stream.test.mjs web/project.test.mjs
+npm --prefix web run build
+python -m bench.run
+```
+
+The benchmark uses simulated providers. The [CI workflow](.github/workflows/check.yml) also exercises PostgreSQL, Redis, Compose and monitoring.
