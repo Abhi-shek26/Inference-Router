@@ -96,6 +96,7 @@ def status(request: Request):
                 "used": state.db.trial_count(),
                 "paused": state.quota_blocked,
                 "project_id": state.live_project or None,
+                **({"solveai_only": True} if state.solveai_only else {}),
             },
         }
     simulated = all(p.url.startswith("mock://") for p in request.app.state.providers)
