@@ -1,3 +1,4 @@
+import {Guest} from "./Guest"
 import {Integration} from "./Integration"
 import {chooseProject,isCheck} from "./project.mjs"
 import {Analytics} from "./Analytics"
@@ -183,8 +184,11 @@ function Console(){
       field.value=""
       run(()=>signIn(operator))
     }}>
-      <small>RESTRICTED ACCESS</small><h1>Gateway operations</h1><p>Enter your operator key to open the dashboard.</p>
-      <label>Operator key<input autoFocus required type="password" name="operator" autoComplete="off" disabled={busy}/></label>
+      <small>PUBLIC PREVIEW</small><h1>Explore the gateway</h1>
+      <p>Run simulated requests, trace provider failures and explore analytics. No key required.</p>
+      <a className="guest-entry" href="/guest">Explore as guest →</a>
+      <div className="operator-divider">Operator sign-in</div>
+      <label>Operator key<input required type="password" name="operator" autoComplete="off" disabled={busy}/></label>
       <div className="remember">
         <label><input type="checkbox" checked={remember} onChange={e=>setRemember(e.target.checked)} disabled={busy}/>Remember me</label>
         {remember&&<select aria-label="Remember me duration" value={days} disabled={busy} onChange={e=>setDays(Number(e.target.value))}>
@@ -196,6 +200,7 @@ function Console(){
       <a href="/demo">Try the public routing demo</a>
     </form>:<>
       <div className="line"><h1>Overview</h1><button disabled={busy} onClick={()=>run(()=>refresh())}>Refresh</button>
+        <a href="/guest" target="_blank" rel="noreferrer">Guest dashboard</a>
         <a href="/demo" target="_blank" rel="noreferrer">Public demo ↗</a>
         <button disabled={busy} onClick={()=>run(async()=>{
           setMonitor(null)
@@ -329,4 +334,4 @@ function Console(){
     </>}
   </main>
 }
-createRoot(document.getElementById("root")!).render(<Console/>)
+createRoot(document.getElementById("root")!).render(location.pathname==="/guest"?<Guest/>:<Console/>)
