@@ -15,7 +15,7 @@ from .admin import router
 from .console import router as console_router
 from .limits import Limiter
 from .operations import RequestLog, readiness, trace
-from .providers import Chat, Failure, configured, console_models, packets
+from .providers import Chat, Failure, Provider, configured, console_models, packets
 from .reliability import Circuit, Metrics
 from .routing import SIMULATION_POLICIES, Routing, simulation_plan
 from .sessions import admin, bearer, sessions
@@ -36,6 +36,12 @@ async def lifespan(app):
     state.trial_limit = int(os.getenv("CONSOLE_TRIAL_LIMIT", "0"))
     state.trial = []
     state.live_project = os.getenv("QUBRID_PROJECT_ID", "").strip()
+    state.solveai_only = os.getenv("IR_SOLVEAI_TRIAL", "0") != "0"
+    if state.solveai_only:
+        # Also enforce Render's restrictions if started with uvicorn directly.
+        from .free_demo import validate_trial
+
+        validate_trial(os.environ)
     if state.trial_limit:
         if not 1 <= state.trial_limit <= 100 or not all(
             p.url.startswith("mock://") for p in state.providers
@@ -43,7 +49,20 @@ async def lifespan(app):
             raise ValueError(
                 "Console trial requires simulation and a limit of 1 to 100"
             )
-        state.trial = console_models()
+        if state.solveai_only:
+            # Round both rates up to one microdollar per token for the ledger.
+            state.trial = [
+                Provider(
+                    "gpt-oss",
+                    "https://api.qubrid.com/api/v1/chat/completions",
+                    "openai/gpt-oss-120b",
+                    os.environ["QUBRID_API_KEY"].strip(),
+                    1,
+                    1,
+                )
+            ]
+        else:
+            state.trial = console_models()
         state.circuits.update({model.name: Circuit() for model in state.trial})
     state.db = Store()
     state.limiter = Limiter()
@@ -137,6 +156,14 @@ async def project_trial(
     state = app.state
     if not state.trial or not state.live_project:
         raise HTTPException(403, "Project trials disabled")
+    if state.solveai_only and (
+        model != "gpt-oss"
+        or body.stream
+        or body.max_tokens > 512
+        or len(body.messages) > 2
+        or sum(len(m.content.encode()) for m in body.messages) > 1024
+    ):
+        raise HTTPException(403, "Only bounded non-streaming GPT-OSS requests allowed")
     return await complete(body, key, state.live_project, model)
 
 
@@ -147,7 +174,7 @@ async def console_trial(
     model: Literal["gpt-oss", "nemotron", "adaptive"] = "gpt-oss",
     x_project_key: str = Header(""),
 ):
-    if not app.state.trial:
+    if not app.state.trial or app.state.solveai_only:
         raise HTTPException(403, "Console trial disabled")
     return await complete(body, x_project_key, pid, model)
 
@@ -158,6 +185,8 @@ async def complete(body, key, pid=None, model=None):
     p = await asyncio.to_thread(db.authenticate, key)
     if pid is not None and p.id != pid:
         raise HTTPException(403, "Key belongs to another project")
+    if pid is not None and state.solveai_only and p.name != "SolveAI Cloud":
+        raise HTTPException(403, "SolveAI Cloud only")
     candidates = state.trial if pid is not None else state.providers
     if pid is not None and model != "adaptive":
         candidates = [provider for provider in candidates if provider.name == model]

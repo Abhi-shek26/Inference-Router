@@ -1,3 +1,4 @@
+import {Guest} from "./Guest"
 import {Integration} from "./Integration"
 import {chooseProject,isCheck} from "./project.mjs"
 import {Analytics} from "./Analytics"
@@ -38,7 +39,7 @@ function Console(){
   const [adding,setAdding]=useState(false)
   const [reply,setReply]=useState("")
   const [mode,setMode]=useState("")
-  const [trial,setTrial]=useState<{limit:number,used:number,paused:boolean,project_id?:string|null}|null>(null)
+  const [trial,setTrial]=useState<{limit:number,used:number,paused:boolean,project_id?:string|null,solveai_only?:boolean}|null>(null)
   const [simRanks,setRanks]=useState<ProviderRank[]>([])
   const [trialRanks,setTrialRanks]=useState<ProviderRank[]>([])
   const [model,setModel]=useState("gpt-oss")
@@ -183,8 +184,11 @@ function Console(){
       field.value=""
       run(()=>signIn(operator))
     }}>
-      <small>RESTRICTED ACCESS</small><h1>Gateway operations</h1><p>Enter your operator key to open the dashboard.</p>
-      <label>Operator key<input autoFocus required type="password" name="operator" autoComplete="off" disabled={busy}/></label>
+      <small>PUBLIC PREVIEW</small><h1>Explore the gateway</h1>
+      <p>Run simulated requests, trace provider failures and explore analytics. No key required.</p>
+      <a className="guest-entry" href="/guest">Explore as guest →</a>
+      <div className="operator-divider">Operator sign-in</div>
+      <label>Operator key<input required type="password" name="operator" autoComplete="off" disabled={busy}/></label>
       <div className="remember">
         <label><input type="checkbox" checked={remember} onChange={e=>setRemember(e.target.checked)} disabled={busy}/>Remember me</label>
         {remember&&<select aria-label="Remember me duration" value={days} disabled={busy} onChange={e=>setDays(Number(e.target.value))}>
@@ -196,6 +200,7 @@ function Console(){
       <a href="/demo">Try the public routing demo</a>
     </form>:<>
       <div className="line"><h1>Overview</h1><button disabled={busy} onClick={()=>run(()=>refresh())}>Refresh</button>
+        <a href="/guest" target="_blank" rel="noreferrer">Guest dashboard</a>
         <a href="/demo" target="_blank" rel="noreferrer">Public demo ↗</a>
         <button disabled={busy} onClick={()=>run(async()=>{
           setMonitor(null)
@@ -240,7 +245,7 @@ function Console(){
           {["Activity","Playground","Analytics","Connect"].map(name=><button key={name} disabled={busy} aria-pressed={view===name} onClick={()=>setView(name)}>{name}</button>)}
         </div>
         {view==="Analytics"&&<Analytics key={pid} pid={pid} revision={revision}/>}
-        {view==="Connect"&&<Integration key={pid} enabled={connected} mode={mode} active={!!project.prefix}/>}
+        {view==="Connect"&&<Integration key={pid} enabled={connected&&!trial?.solveai_only} mode={mode} active={!!project.prefix}/>}
         {view==="Activity"&&<section>{stats.map(([label,value])=><article key={label}><span>{label}</span><b>{value}</b></article>)}</section>}
         <div hidden={view!=="Playground"}>
         <div className="line">
@@ -263,7 +268,7 @@ function Console(){
           {key&&<p>Save this key before leaving. <code>{revealed?key:"••••••••"}</code> <button onClick={()=>reveal(!revealed)}>{revealed?"Hide":"Reveal"}</button> <button onClick={()=>run(()=>navigator.clipboard.writeText(key))}>Copy key</button></p>}
           <div className="line route">
             <h2>Prompt playground</h2>
-            {trial&&<label>Route<select disabled={busy} value={live?model:"sim"} onChange={e=>{
+            {trial&&!trial.solveai_only&&<label>Route<select disabled={busy} value={live?model:"sim"} onChange={e=>{
               const choice=e.target.value
               setLive(choice!=="sim");setModel(choice==="sim"?"gpt-oss":choice);setReply("");setDecision(null);setError("")
             }}>
@@ -273,7 +278,8 @@ function Console(){
               <option value="adaptive">Qubrid / Adaptive</option>
             </select></label>}
           </div>
-          {trial&&<p className={live?"warning":""}>{trial.paused?"Provider quota paused.":Math.max(0,trial.limit-trial.used)+" of "+trial.limit+" local attempts left across both models and all projects."} {live?(model==="adaptive"?"The gateway chooses a model and can try the other once before output starts. Each attempt counts.":"Only the selected model will be called. Failed attempts count."):"Simulation uses no provider credits."}</p>}
+          {trial?.solveai_only&&<p>Private SolveAI test only. Playground requests remain simulated. The ledger rounds token rates up to whole microdollars.</p>}
+          {trial&&!trial.solveai_only&&<p className={live?"warning":""}>{trial.paused?"Provider quota paused.":Math.max(0,trial.limit-trial.used)+" of "+trial.limit+" local attempts left across both models and all projects."} {live?(model==="adaptive"?"The gateway chooses a model and can try the other once before output starts. Each attempt counts.":"Only the selected model will be called. Failed attempts count."):"Simulation uses no provider credits."}</p>}
           {explore&&<p>{project?.preferred==="cost"?"Compare simulated costs at the selected output limit. Short inputs usually favor secondary.":"Code blocks, reasoning keywords, long prompts and multiple questions favor primary. Other prompts favor secondary."} Both routes use example prices.</p>}
           <form key={pid} onSubmit={e=>{
             e.preventDefault()
@@ -328,4 +334,4 @@ function Console(){
     </>}
   </main>
 }
-createRoot(document.getElementById("root")!).render(<Console/>)
+createRoot(document.getElementById("root")!).render(location.pathname==="/guest"?<Guest/>:<Console/>)

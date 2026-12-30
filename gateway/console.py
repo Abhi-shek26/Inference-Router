@@ -5,6 +5,7 @@ from typing import Literal
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import FileResponse, PlainTextResponse
+from pydantic import BaseModel, ConfigDict, Field
 
 from .operations import readiness, trace
 from .providers import Chat, Failure, Message, configured, simulate
@@ -57,8 +58,30 @@ async def run_demo(scenario: Literal["normal", "fallback", "cost", "complexity"]
     body = Chat(
         model="default-chat", messages=[Message(role="user", content=prompts[scenario])]
     )
+    return await simulate_request(body, scenario)
+
+
+class GuestPrompt(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    prompt: str = Field(min_length=1, max_length=500)
+    policy: Literal["primary", "secondary", "cost", "complexity"] = "primary"
+
+
+@router.post("/guest/run")
+async def guest_run(data: GuestPrompt):
+    body = Chat(
+        model="default-chat", messages=[Message(role="user", content=data.prompt)]
+    )
+    return await simulate_request(body, data.policy, guest=True)
+
+
+async def simulate_request(body: Chat, scenario: str, *, guest: bool = False):
+    # Never use the configured live providers, operator session or project store.
     providers = configured("simulation")
     reason = "Primary first"
+    if scenario == "secondary":
+        providers.reverse()
+        reason = "Secondary first"
     if scenario in {"cost", "complexity"}:
         providers, decision = simulation_plan(body, providers, scenario)
         reason = decision["reason"]
@@ -74,13 +97,26 @@ async def run_demo(scenario: Literal["normal", "fallback", "cost", "complexity"]
                 break
             continue
         steps.append({"name": provider.name, "status": 200})
+        usage = packet["usage"]
         return {
             "id": trace.get()["request_id"],
             "steps": steps,
             "reason": reason,
-            "tokens": packet["usage"]["total_tokens"],
+            "tokens": usage["total_tokens"],
+            "charge": usage["prompt_tokens"] * provider.input_rate
+            + usage["completion_tokens"] * provider.output_rate,
             "ms": round(1000 * (time.monotonic() - start), 2),
             "reply": packet["choices"][0]["message"]["content"],
+        }
+    if guest:
+        return {
+            "id": trace.get()["request_id"],
+            "steps": steps,
+            "reason": reason,
+            "tokens": 0,
+            "charge": 0,
+            "ms": round((time.monotonic() - start) * 1000, 2),
+            "reply": "No provider returned an answer.",
         }
     return PlainTextResponse("Simulation unavailable", status_code=503)
 
@@ -96,6 +132,7 @@ def status(request: Request):
                 "used": state.db.trial_count(),
                 "paused": state.quota_blocked,
                 "project_id": state.live_project or None,
+                **({"solveai_only": True} if state.solveai_only else {}),
             },
         }
     simulated = all(p.url.startswith("mock://") for p in request.app.state.providers)
@@ -104,6 +141,7 @@ def status(request: Request):
     return {"mode": "Simulation" if simulated else "Live providers"}
 
 
+@router.get("/guest", include_in_schema=False)
 @router.get("/", include_in_schema=False)
 def index():
     if not (web / "dist/app.js").is_file():

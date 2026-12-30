@@ -1,18 +1,31 @@
-"""Render-only entry point for a single, simulation-only demo service."""
+"""Render entry point. Simulation unless a private SolveAI trial is configured."""
 
 import os
+import re
 from urllib.parse import parse_qs, urlsplit
 
 import uvicorn
 
 
-def configure(env):
-    if (
-        env.get("ROUTER_MODE", "simulation") != "simulation"
-        or env.get("CONSOLE_TRIAL_LIMIT", "0") != "0"
-        or env.get("QUBRID_API_KEY")
-    ):
+def validate_trial(env):
+    if env.get("ROUTER_MODE", "simulation") != "simulation":
+        raise ValueError("Keep the default route simulated")
+    trial = env.get("IR_SOLVEAI_TRIAL", "0")
+    limit = env.get("CONSOLE_TRIAL_LIMIT", "0")
+    if trial == "one-gpt-oss-under-1-cent":
+        if not (
+            re.fullmatch("[a-f0-9]{32}", env.get("QUBRID_PROJECT_ID", ""))
+            and limit == "1"
+            and env.get("QUBRID_API_KEY", "").strip()
+            and not env.get("QUBRID_NO_PAID_BALANCE")
+        ):
+            raise ValueError("Incomplete or unsafe SolveAI trial configuration")
+    elif trial != "0" or limit != "0" or env.get("QUBRID_API_KEY"):
         raise ValueError("Remove live model settings from the free demo")
+
+
+def configure(env):
+    validate_trial(env)
     if len(env.get("ADMIN_KEY", "").strip()) < 32:
         raise ValueError("Generate a private ADMIN_KEY of at least 32 characters")
 

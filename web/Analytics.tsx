@@ -13,7 +13,7 @@ function success(c:Counts){
 }
 const stamp=(time:number)=>new Date(time*1000).toLocaleString(undefined,{month:"short",day:"numeric",hour:"2-digit",minute:"2-digit"})
 
-function Trend({data}:{data:Report}){
+export function Trend({data}:{data:Report}){
   const [metric,setMetric]=useState<Metric>("requests")
   const [index,select]=useState<number|null>(null)
   const buckets=data.buckets
