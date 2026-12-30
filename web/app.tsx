@@ -38,7 +38,7 @@ function Console(){
   const [adding,setAdding]=useState(false)
   const [reply,setReply]=useState("")
   const [mode,setMode]=useState("")
-  const [trial,setTrial]=useState<{limit:number,used:number,paused:boolean,project_id?:string|null}|null>(null)
+  const [trial,setTrial]=useState<{limit:number,used:number,paused:boolean,project_id?:string|null,solveai_only?:boolean}|null>(null)
   const [simRanks,setRanks]=useState<ProviderRank[]>([])
   const [trialRanks,setTrialRanks]=useState<ProviderRank[]>([])
   const [model,setModel]=useState("gpt-oss")
@@ -240,7 +240,7 @@ function Console(){
           {["Activity","Playground","Analytics","Connect"].map(name=><button key={name} disabled={busy} aria-pressed={view===name} onClick={()=>setView(name)}>{name}</button>)}
         </div>
         {view==="Analytics"&&<Analytics key={pid} pid={pid} revision={revision}/>}
-        {view==="Connect"&&<Integration key={pid} enabled={connected} mode={mode} active={!!project.prefix}/>}
+        {view==="Connect"&&<Integration key={pid} enabled={connected&&!trial?.solveai_only} mode={mode} active={!!project.prefix}/>}
         {view==="Activity"&&<section>{stats.map(([label,value])=><article key={label}><span>{label}</span><b>{value}</b></article>)}</section>}
         <div hidden={view!=="Playground"}>
         <div className="line">
@@ -263,7 +263,7 @@ function Console(){
           {key&&<p>Save this key before leaving. <code>{revealed?key:"••••••••"}</code> <button onClick={()=>reveal(!revealed)}>{revealed?"Hide":"Reveal"}</button> <button onClick={()=>run(()=>navigator.clipboard.writeText(key))}>Copy key</button></p>}
           <div className="line route">
             <h2>Prompt playground</h2>
-            {trial&&<label>Route<select disabled={busy} value={live?model:"sim"} onChange={e=>{
+            {trial&&!trial.solveai_only&&<label>Route<select disabled={busy} value={live?model:"sim"} onChange={e=>{
               const choice=e.target.value
               setLive(choice!=="sim");setModel(choice==="sim"?"gpt-oss":choice);setReply("");setDecision(null);setError("")
             }}>
@@ -273,7 +273,8 @@ function Console(){
               <option value="adaptive">Qubrid / Adaptive</option>
             </select></label>}
           </div>
-          {trial&&<p className={live?"warning":""}>{trial.paused?"Provider quota paused.":Math.max(0,trial.limit-trial.used)+" of "+trial.limit+" local attempts left across both models and all projects."} {live?(model==="adaptive"?"The gateway chooses a model and can try the other once before output starts. Each attempt counts.":"Only the selected model will be called. Failed attempts count."):"Simulation uses no provider credits."}</p>}
+          {trial?.solveai_only&&<p>Private SolveAI test only. Playground requests remain simulated. The ledger rounds token rates up to whole microdollars.</p>}
+          {trial&&!trial.solveai_only&&<p className={live?"warning":""}>{trial.paused?"Provider quota paused.":Math.max(0,trial.limit-trial.used)+" of "+trial.limit+" local attempts left across both models and all projects."} {live?(model==="adaptive"?"The gateway chooses a model and can try the other once before output starts. Each attempt counts.":"Only the selected model will be called. Failed attempts count."):"Simulation uses no provider credits."}</p>}
           {explore&&<p>{project?.preferred==="cost"?"Compare simulated costs at the selected output limit. Short inputs usually favor secondary.":"Code blocks, reasoning keywords, long prompts and multiple questions favor primary. Other prompts favor secondary."} Both routes use example prices.</p>}
           <form key={pid} onSubmit={e=>{
             e.preventDefault()
